@@ -1,0 +1,29 @@
+[package]
+name = "pct-recon"
+description = "Proton CT and radiography reconstruction: single-event WEPL data to radiographs (RT Image) and RSP volumes (CT series)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "pct_recon"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pct-recon"
+path = "src/main.rs"
+
+[dependencies]
+chrono.workspace = true
+clap.workspace = true
+dicom-core.workspace = true
+dicom-dictionary-std.workspace = true
+dicom-object.workspace = true
+png.workspace = true
+rayon.workspace = true
+serde.workspace = true
+toml.workspace = true
+uuid.workspace = true

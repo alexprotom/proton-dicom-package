@@ -1,0 +1,206 @@
+# pct-recon configuration
+#
+# Every key is optional: anything you leave out falls back to the value
+# shown here. Generate a fresh copy with:  pct-recon --init-config
+#
+# Lookup order when --config is not given:
+#   1. ./pct-recon.toml             (current working directory)
+#   2. pct-recon.toml next to the executable
+#   3. built-in defaults (this file, compiled in)
+#
+# Lengths are in cm (as in the original ROOT macros), energies in MeV.
+
+[input]
+# Single-event list: one row per proton, as exported from WEPLator.root with
+# root/export_ntuple.C (text with a header line, ROOT TTree::Scan output, or
+# the PDPTBL1 binary table). Relative paths are taken from the working
+# directory; the command line can override this (`pct-recon ... events.bin`).
+events = "WEPLator.bin"
+
+# Column names in the event list (a `branch.leaf` name in a ROOT scan also
+# matches its leaf).
+[input.columns]
+e0   = "E0"      # beam energy (MeV)
+xmu  = "Xmu"     # fibre indices: upstream x, y and downstream x, y
+ymu  = "Ymu"
+xmd  = "Xmd"
+ymd  = "Ymd"
+wepl = "wepl"    # water-equivalent path length (cm)
+chi2 = "chi2"    # residual-range fit quality
+t    = "t"       # projection index / time (-> angle, see [angles])
+
+[geometry]
+# The eleven numbers of the original Geometry.txt. When `file` names such a
+# file it is read instead of the values below.
+file = ""
+source_distance_x_cm    = 660.0   # virtual source of the horizontal scanning magnet, S_x
+source_distance_y_cm    = 730.0   # vertical, S_y
+upstream_tracker_z_cm   = -26.0   # Z_u (beam along +z)
+downstream_tracker_z_cm = 26.0    # Z_d
+upstream_plane_gap_cm   = -0.8    # x-plane to y-plane distance of the upstream tracker, dz_u
+downstream_plane_gap_cm = -0.2    # dz_d
+upstream_offset_x_cm    = -1.1    # alignment offsets added to the hit positions
+upstream_offset_y_cm    = 0.5
+downstream_offset_x_cm  = 0.7
+downstream_offset_y_cm  = 0.3
+fiber_width_cm          = 0.101   # fibre pitch (an index step is half of it)
+
+[range_table]
+# Range (cm) versus kinetic energy (MeV) in water: two columns `MeV R`.
+# Empty: the built-in table (protons in water, 0 .. 330 MeV, from R_from_K.root).
+file = ""
+# Water-equivalent thickness (cm) of material the beam crosses before the
+# object (upstream tracker): E0 is reduced accordingly (K_to_R(E0) - this).
+upstream_wet_cm = 0.5
+
+[tracker]
+# Fibre index -> position:
+#   "nominal"   regular fibre pitch (+ geometry offsets)           (FP = 0)
+#   "spot_map"  beam-spot calibration, SF.root export               (FP = 1)
+#   "fiber_map" measured fibre positions, TD.root export (+ offsets) (FP = 2)
+fiber_position = "nominal"
+spot_map_file  = "SF.txt"
+fiber_map_file = "TD.txt"
+# Draw the hit position uniformly within the fibre instead of its centre.
+dither = false
+# Seed of the random generator (dither, event shuffling); runs are reproducible.
+seed = 1
+
+[angles]
+# Projection angle = degrees_per_unit * t - start_angle_deg, reduced to
+# 0 .. 360 (degrees_per_unit = 0: t already is the angle in degrees). Events
+# are grouped in bins of step_deg; a bin's angle is its lower edge.
+degrees_per_unit = 10.0    # aV
+start_angle_deg  = 0.0     # startAngle
+step_deg         = 10.0    # A_step
+# Position of the rotation axis in the tracker frame (cm): xaxis, zaxis.
+axis_x_cm = 0.0
+axis_z_cm = 0.0
+
+[selection]
+# Event selection used by `radiograph` and `filter`.
+chi2_cut           = 10.0  # drop events with chi2 above this (0: no cut)
+sigma_cut          = 3.0   # +- sigma window of the statistical cuts (0: none)
+cut_pixel_size_cm  = 0.15  # cell size of the statistical cuts
+# Multi-energy scans: keep, per cell, the energies whose residual range lies
+# between min and max above the object WEPL, from at least count_cut events.
+energy_layers         = false
+min_residual_range_cm = 2.0
+max_residual_range_cm = 10.5
+count_cut             = 10
+# Simulated data: `filter` subtracts the fibre thickness (fiber_wet_cm) from
+# the WEPL, as the original Filter macro did (the radiographs do not).
+simulation   = true
+fiber_wet_cm = 0.5
+
+[hull]
+# Object hull (hull.bin from `pct-recon hull`, or an export of Hull.root).
+# Empty: no hull. With a hull, entry and exit points are found on the object
+# surface instead of a slab centred on the rotation axis.
+file = ""
+
+[radiograph]
+# `pct-recon radiograph`: WEPL map per angle bin (Radiograph_MLP / RotatingMovie).
+pixel_size_cm = 0.1
+pixels_x      = 120
+pixels_y      = 120
+# z (cm) of the image plane at which the track position is taken. Leave out
+# for the rotation-axis plane (angles.axis_z_cm).
+# plane_cm = 0.0
+# Display window (cm) and exponent of the PNG rendering.
+wepl_min = 0.0
+wepl_max = 15.0
+exponent = 1.0
+# Rows (pixel indices) averaged for the rotation-axis estimate printed at the end.
+axis_rows = [0, 119]
+
+[filter]
+# `pct-recon filter`: entry/exit points of every accepted event (Filter).
+# Events with both hits outside +-field_size_y/2 are dropped.
+field_size_x_cm = 12.0
+field_size_y_cm = 12.0
+
+[mlp]
+# `pct-recon mlp`: most likely path, one point per step (Save_MLP_steps).
+step_length_cm = 1.0
+# The events are split into this many interleaved blocks, each reconstructed
+# on its own; `export` averages the blocks.
+blocks = 1
+
+[reconstruction]
+# `pct-recon reconstruct`: iterative least-squares RSP solver (DV_Sequence).
+voxel_size_cm = 0.1
+voxels_x = 120
+voxels_y = 120      # y is the rotation axis
+voxels_z = 120
+# Lower y edge of the volume (cm). Leave out to centre the volume on y = 0.
+# y_low_cm = -6.0
+# Range of y slices (indices) used for the printed statistics; leave out for all.
+# low_slice = 0
+# high_slice = 119
+steps      = 5      # directions per conjugate-direction cycle (nSteps)
+iterations = 7      # cycles (nIt)
+fraction   = 1.0    # use only this fraction of the MLP file (frac)
+j_weight   = false  # weight voxel updates by position along the track
+dp_cut     = 0.0    # drop events whose WEPL residual (cm) exceeds this (0: keep all)
+# Storage of the tracks in memory: "voxels" (voxels and chords precomputed),
+# "codes" (compressed, slower), "points" (MLP points, chords recomputed each pass).
+storage = "voxels"
+# Which voxels the solver may change: "cylinder" (inscribed in x-z), "all",
+# or a hull layer number (voxels with hull <= it; needs [hull].file).
+solve_region = "cylinder"
+# An existing RSP file (rsp_<block>.bin) and the iteration to take from it:
+# the initial solution when start_from_file is true, and the map used by
+# dp_cut to judge the residuals (dp_cut > 0 needs it).
+start_file      = ""
+start_iteration = 0
+start_from_file = false
+
+[export]
+# `pct-recon export`: projections and DICOM from the RSP volume (Read_RSP).
+iteration  = -1       # -1: the last one
+projection = "xy"     # "xy" (sum over z), "zy" (over x), "xz" (over y)
+# Slices (indices of the summed axis) to include; leave out for all.
+# low_slice = 0
+# high_slice = 119
+# Display window (cm of WET, or RSP for a single slice); [] = full range.
+window = [0.0, 14.5]
+# Export the update map (dV) instead of the RSP.
+dev = false
+
+[dicom]
+# CT series from the RSP volume: one image per y slice. Pixel values:
+#   "hu"  stored = round(1000 * RSP), intercept -1000 -> 1000 * (RSP - 1)
+#   "rsp" stored = round(1000 * RSP), slope 0.001       -> RSP
+rescale = "hu"
+# Mirror the volume axes when writing DICOM.
+flip_x = false
+flip_y = false
+flip_z = false
+# RT Images of the radiographs and projections (WEPL in mm per 0.01 mm).
+rt_image = true
+rt_image_rescale_slope_mm = 0.01
+sad_mm = 1000.0
+sid_mm = 1000.0
+
+[patient]
+name       = "PCT^Phantom"   # DICOM PN format: Family^Given
+id         = "PCT0001"
+birth_date = ""              # YYYYMMDD or empty
+sex        = ""              # M, F, O or empty
+
+[study]
+# Leave UIDs empty to generate new ones (2.25.<uuid>).
+study_instance_uid     = ""
+frame_of_reference_uid = ""
+study_id            = "1"
+study_description   = "Proton CT"
+accession_number    = ""
+referring_physician = ""
+series_number       = 1
+series_description  = "Proton CT (RSP)"
+operator            = ""
+institution_name    = ""
+manufacturer        = ""
+# Character set (0008,0005). "ISO_IR 100" = Latin-1, "ISO_IR 192" = UTF-8
+specific_character_set = "ISO_IR 100"

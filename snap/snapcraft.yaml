@@ -14,6 +14,9 @@ description: |
   * prad-rti-gen - converts proton radiography WEPL maps (ROOT TTree::Scan
     text output) into DICOM RT Image files, one series per run, configured
     by a TOML file (units, pixel spacing, SAD/SID, angles, patient/study).
+  * pct-recon - proton CT and radiography reconstruction from single-event
+    WEPL data: radiographs per angle (RT Image) and an iterative RSP volume
+    reconstruction (CT series), with the intermediate files of the pipeline.
 
   The commands are proton-dicom-package.<tool>, for example
   `proton-dicom-package.prad-rti-gen --help`. A short name is one alias away:
@@ -41,6 +44,7 @@ parts:
     # added here and as an app below.
     rust-path:
       - crates/prad-rti-gen
+      - crates/pct-recon
     override-pull: |
       craftctl default
       # The workspace version, read the same way as by the release workflow.
@@ -49,6 +53,11 @@ parts:
 apps:
   prad-rti-gen:
     command: bin/prad-rti-gen
+    plugs:
+      - home
+      - removable-media
+  pct-recon:
+    command: bin/pct-recon
     plugs:
       - home
       - removable-media

@@ -6,6 +6,7 @@ written in Rust. For research and QA - **not a medical device**.
 | tool | does |
 |---|---|
 | [`prad-rti-gen`](docs/prad-rti-gen.md) | converts proton radiography WEPL maps (ROOT `TTree::Scan` text output) into DICOM RT Image files |
+| [`pct-recon`](docs/pct-recon.md) | reconstructs proton radiographs (RT Image) and proton CT volumes (CT series) from single-event WEPL data; a Rust port of the [pCT_sim](https://github.com/alexprotom/pCT_sim) reconstruction macros |
 
 More tools for proton radiographs and CT will join it; they share one
 version, one installer and one snap.
@@ -40,6 +41,7 @@ and put its `bin/` on `PATH`.
 ```text
 cargo build --release          # every tool -> target/release/
 cargo install --path crates/prad-rti-gen
+cargo install --path crates/pct-recon
 ```
 
 ## Quick start
@@ -48,6 +50,12 @@ cargo install --path crates/prad-rti-gen
 cd D:\data\cylindrical-phantom
 prad-rti-gen --init-config                 # writes prad-rti-gen.toml; edit pixel size, SAD/SID, …
 prad-rti-gen RG_Output_*.txt -o dicom      # one RT Image per projection, one series
+
+cd D:\data\pct-scan
+root -l -b -q 'export_ntuple.C("WEPLator.root", "WEPLator.bin")'   # macro from crates/pct-recon/root/
+pct-recon --init-config                    # writes pct-recon.toml; edit geometry, angles, grid, …
+pct-recon radiograph WEPLator.bin -o run   # WEPL radiograph per angle: text, PNG, RT Image
+pct-recon run WEPLator.bin -o run          # filter, MLP, RSP reconstruction, CT series
 ```
 
 ## Repository
@@ -55,6 +63,7 @@ prad-rti-gen RG_Output_*.txt -o dicom      # one RT Image per projection, one se
 ```text
 crates/                one crate per tool (a Cargo workspace; shared version in Cargo.toml)
   prad-rti-gen/
+  pct-recon/
 installer/             Windows installer (pdp-setup, pdp-pack) - its own workspace
 snap/snapcraft.yaml    snap recipe
 docs/                  documentation, shipped with the installer and the tarball

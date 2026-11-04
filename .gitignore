@@ -7,6 +7,10 @@
 *.dcm
 /RG_Output_*.txt
 
+# pct-recon results and intermediate files
+/run/
+*.root
+
 # snapcraft
 *.snap
 /parts
