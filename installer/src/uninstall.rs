@@ -69,11 +69,17 @@ pub fn relaunch_from_temp(target: &Target, extra_args: &[&str]) -> Result<std::p
 }
 
 /// Remove the installation.
+///
+/// The manifest says *what* was installed; it does not get to say *where*.
+/// It is a text file anyone can edit, and this may run elevated, so the
+/// folder is the one the manifest was found in, every file entry has to
+/// stay inside it, and a shortcut is only deleted when it carries one of
+/// the names the setup gives its shortcuts.
 pub fn run(target: &Target, sink: Sink) -> Result<()> {
     let log = |s: String| sink(Event::Log(s));
     let step = |f: f32, s: &str| sink(Event::Progress(f, s.to_string()));
     let m = &target.manifest;
-    let dir = &m.install_dir;
+    let dir = &target.dir;
 
     let exes: Vec<String> = m
         .files
@@ -99,11 +105,18 @@ pub fn run(target: &Target, sink: Sink) -> Result<()> {
     } else {
         Hive::CurrentUser
     };
-    remove_registration(m, hive, &log)?;
+    remove_registration(m, dir, hive, &log)?;
 
     // ---- shortcuts --------------------------------------------------------
     step(0.15, "Removing shortcuts");
     for link in &m.shortcuts {
+        if !is_our_shortcut(link) {
+            log(format!(
+                "Left {} alone: not a shortcut of this setup",
+                link.display()
+            ));
+            continue;
+        }
         if link.exists() {
             match std::fs::remove_file(link) {
                 Ok(()) => log(format!("Removed {}", link.display())),
@@ -117,10 +130,13 @@ pub fn run(target: &Target, sink: Sink) -> Result<()> {
     let total = m.files.len().max(1) as f32;
     let mut dirs: Vec<PathBuf> = Vec::new();
     for (i, rel) in m.files.iter().enumerate() {
-        let path = dir.join(rel.replace('/', "\\"));
         if is_setup_exe(rel) {
             continue; // handled last, it may be the running image
         }
+        let Some(path) = safe_relative(dir, rel) else {
+            log(format!("Left {rel} alone: not inside the program folder"));
+            continue;
+        };
         if path.is_file() {
             if let Err(e) = remove_with_retry(&path) {
                 log(format!("Could not remove {}: {e}", path.display()));
@@ -163,24 +179,62 @@ pub fn run(target: &Target, sink: Sink) -> Result<()> {
     Ok(())
 }
 
-/// Undo an installation's registry entries in `hive`: its Apps & features
-/// key, the folder context menu when it made one, and its `PATH` entry when
-/// it added one. Also used by an update that moves an installation to the
-/// other scope.
-pub fn remove_registration(m: &Manifest, hive: Hive, log: &dyn Fn(String)) -> Result<()> {
-    registry::delete_tree(hive.hkey(), &uninstall_key_path())?;
-    if m.folder_menu {
-        remove_folder_menu(hive)?;
-        log("Removed the folder context-menu entry".into());
+/// Undo the registry entries in `hive` of the installation in `dir`: its
+/// Apps & features key, the folder context menu when it made one, and its
+/// `PATH` entry when it added one. Also used by an update that moves an
+/// installation to the other scope.
+///
+/// There is one Apps & features key and one folder-menu verb per hive, named
+/// after the product, not the folder. A copy that was kept when another one
+/// was installed in the same scope (`--keep-others`) no longer owns them:
+/// they describe the newer installation and stay.
+pub fn remove_registration(
+    m: &Manifest,
+    dir: &Path,
+    hive: Hive,
+    log: &dyn Fn(String),
+) -> Result<()> {
+    match registered_dir(hive).filter(|owner| !paths_equal(owner, dir)) {
+        Some(owner) => log(format!(
+            "Left the Apps & features entry and the folder menu in place: they belong to \
+             the installation in {}",
+            owner.display()
+        )),
+        None => {
+            registry::delete_tree(hive.hkey(), &uninstall_key_path())?;
+            if m.folder_menu {
+                remove_folder_menu(hive)?;
+                log("Removed the folder context-menu entry".into());
+            }
+        }
     }
     if m.path_added {
-        let dir_s = m.install_dir.to_string_lossy().to_string();
-        if registry::path_remove(hive, &dir_s)? {
+        // The folder as it is now and, should it have been moved since, as
+        // it was when PATH got its entry.
+        let mut dirs = vec![dir.to_path_buf()];
+        if !m.install_dir.as_os_str().is_empty() && !paths_equal(&m.install_dir, dir) {
+            dirs.push(m.install_dir.clone());
+        }
+        let mut changed = false;
+        for d in dirs {
+            changed |= registry::path_remove(hive, &d.to_string_lossy())?;
+        }
+        if changed {
             crate::win::broadcast_environment_change();
             log("Removed the program folder from PATH".into());
         }
     }
     Ok(())
+}
+
+/// The folder the hive's Apps & features entry names, if there is an entry.
+fn registered_dir(hive: Hive) -> Option<PathBuf> {
+    registry::Key::open(hive.hkey(), &uninstall_key_path(), false)
+        .ok()?
+        .get_str("InstallLocation")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Remove the folder verbs `install::write_folder_menu` created.

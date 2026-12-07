@@ -22,8 +22,9 @@ use windows::Win32::System::Console::{
     STD_ERROR_HANDLE, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
 };
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_ProgramFiles, FOLDERID_Programs,
-    IsUserAnAdmin, SHGetKnownFolderPath, ShellExecuteW, KF_FLAG_DEFAULT,
+    FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_ProgramFiles,
+    FOLDERID_Programs, FOLDERID_PublicDesktop, IsUserAnAdmin, SHGetKnownFolderPath, ShellExecuteW,
+    KF_FLAG_DEFAULT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, SendMessageTimeoutW, HWND_BROADCAST, MB_ICONERROR, MB_OK, SMTO_ABORTIFHUNG,
@@ -66,6 +67,18 @@ pub fn desktop_dir() -> Result<PathBuf> {
 /// The user's Start Menu ▸ Programs folder.
 pub fn start_menu_programs() -> Result<PathBuf> {
     known_folder(&FOLDERID_Programs)
+}
+
+/// Start Menu ▸ Programs of every account (`%ProgramData%\Microsoft\Windows\
+/// Start Menu\Programs`) - where an installation for all users puts its
+/// shortcuts. Writing there needs administrator rights.
+pub fn common_start_menu_programs() -> Result<PathBuf> {
+    known_folder(&FOLDERID_CommonPrograms)
+}
+
+/// The desktop every account sees (`C:\Users\Public\Desktop`).
+pub fn public_desktop_dir() -> Result<PathBuf> {
+    known_folder(&FOLDERID_PublicDesktop)
 }
 
 /// True when the process runs with an elevated (administrator) token.
@@ -168,13 +181,17 @@ pub fn delete_on_reboot(path: &Path) {
 }
 
 /// Give this GUI-subsystem process a console: attach to the parent one when
-/// started from a shell, otherwise allocate a fresh window. Standard handles
-/// are then rebound to `CONOUT$`/`CONIN$` so `println!` and `read_line` work -
-/// but only the ones the process does not already have, so redirection
-/// (`pdp-setup --silent > log.txt`) keeps working.
-pub fn attach_console() {
+/// started from a shell, otherwise - when `allocate` - open a fresh window.
+/// Standard handles are then rebound to `CONOUT$`/`CONIN$` so `println!` and
+/// `read_line` work - but only the ones the process does not already have,
+/// so redirection (`pdp-setup --silent > log.txt`) keeps working.
+///
+/// `--silent` passes `allocate = false`: started by something without a
+/// console (a deployment tool, a scheduled task, another setup), it must not
+/// put a window on the screen; its output then simply goes nowhere.
+pub fn attach_console(allocate: bool) {
     unsafe {
-        if AttachConsole(ATTACH_PARENT_PROCESS).is_err() && AllocConsole().is_err() {
+        if AttachConsole(ATTACH_PARENT_PROCESS).is_err() && (!allocate || AllocConsole().is_err()) {
             return;
         }
         bind_std_handle(STD_OUTPUT_HANDLE, "CONOUT$");

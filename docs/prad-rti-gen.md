@@ -22,6 +22,10 @@ water-equivalent path length per bin:
 * `x` and `y` are integer bin indices; the grid size comes from their range,
   so any rectangular grid works. Bins missing from the file, and `nan`
   values, become `input.missing_value` (0).
+* A grid may be at most 65535 pixels a side, and a large grid (more than
+  2048 x 2048) has to be reasonably filled - at least one entry per 64
+  pixels. A file that is far emptier usually has a stray index in it, and
+  is reported as failed instead of being turned into a huge empty image.
 * The pager lines of an interactive scan (`Type <CR> to continue …`, repeated
   headers, `==> N selected entries`) are skipped.
 
@@ -66,7 +70,7 @@ silently.
 | `input.x_column`, `y_column`, `value_column` | `x.x`, `y.y`, `WEPL.WEPL` | column names in the scan header |
 | `input.y_axis_up` | `true` | y increases upwards (ROOT / IEC): the highest y is the top row |
 | `input.x_axis_right` | `true` | x increases to the right |
-| `input.missing_value` | `0.0` | WEPL for absent or NaN bins |
+| `input.missing_value` | `0.0` | WEPL for absent or NaN bins; a finite number (a 16-bit pixel cannot hold NaN) |
 | `image.output_unit` | `"mm"` | unit of the WEPL stored in DICOM |
 | `image.rescale_slope` | `0.01` | WEPL per stored pixel value; raised (next power of ten, with a warning) if the maximum would not fit 16 bits |
 | `image.rescale_type` | `""` → `WEPL_MM` | Rescale Type (0028,1054) |

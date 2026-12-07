@@ -3,6 +3,7 @@
 
 use anyhow::{Context, Result};
 use windows::core::PCWSTR;
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_DWORD, REG_EXPAND_SZ,
@@ -119,32 +120,53 @@ impl Key {
 
     /// Read a string value, together with its type so a `PATH` containing
     /// `%VARIABLES%` can be written back unexpanded.
-    pub fn get_str_typed(&self, name: &str) -> Option<(String, REG_VALUE_TYPE)> {
+    ///
+    /// `Ok(None)` means the value does not exist - and only that. Every
+    /// other failure is an error, because the caller that edits `PATH` must
+    /// be able to tell "there is no PATH yet" from "PATH could not be read":
+    /// taking the second for the first would replace the whole value.
+    pub fn try_get_str_typed(&self, name: &str) -> Result<Option<(String, REG_VALUE_TYPE)>> {
         let n = wide(name);
-        let mut ty = REG_VALUE_TYPE::default();
-        let mut len: u32 = 0;
-        unsafe {
-            RegQueryValueExW(
-                self.0,
-                PCWSTR(n.as_ptr()),
-                None,
-                Some(&mut ty),
-                None,
-                Some(&mut len),
-            )
-            .ok()
-            .ok()?;
+        // The value can grow between asking for its size and reading it
+        // (another installer editing PATH); ask again a few times.
+        for _ in 0..4 {
+            let mut ty = REG_VALUE_TYPE::default();
+            let mut len: u32 = 0;
+            let err = unsafe {
+                RegQueryValueExW(
+                    self.0,
+                    PCWSTR(n.as_ptr()),
+                    None,
+                    Some(&mut ty),
+                    None,
+                    Some(&mut len),
+                )
+            };
+            if err == ERROR_FILE_NOT_FOUND {
+                return Ok(None);
+            }
+            err.ok()
+                .with_context(|| format!("read registry value {name}"))?;
             let mut buf = vec![0u8; len as usize];
-            RegQueryValueExW(
-                self.0,
-                PCWSTR(n.as_ptr()),
-                None,
-                Some(&mut ty),
-                Some(buf.as_mut_ptr()),
-                Some(&mut len),
-            )
-            .ok()
-            .ok()?;
+            let err = unsafe {
+                RegQueryValueExW(
+                    self.0,
+                    PCWSTR(n.as_ptr()),
+                    None,
+                    Some(&mut ty),
+                    Some(buf.as_mut_ptr()),
+                    Some(&mut len),
+                )
+            };
+            if err == ERROR_MORE_DATA {
+                continue;
+            }
+            if err == ERROR_FILE_NOT_FOUND {
+                return Ok(None);
+            }
+            err.ok()
+                .with_context(|| format!("read registry value {name}"))?;
+            buf.truncate(len as usize);
             let units: Vec<u16> = buf
                 .as_chunks::<2>()
                 .0
@@ -152,12 +174,31 @@ impl Key {
                 .map(|&c| u16::from_le_bytes(c))
                 .take_while(|&u| u != 0)
                 .collect();
-            Some((String::from_utf16_lossy(&units), ty))
+            return Ok(Some((String::from_utf16_lossy(&units), ty)));
         }
+        anyhow::bail!("read registry value {name}: it kept changing while it was read")
+    }
+
+    /// [`try_get_str_typed`](Self::try_get_str_typed) for callers that only
+    /// display or compare the value: unreadable counts as absent.
+    pub fn get_str_typed(&self, name: &str) -> Option<(String, REG_VALUE_TYPE)> {
+        self.try_get_str_typed(name).ok().flatten()
     }
 
     pub fn get_str(&self, name: &str) -> Option<String> {
         self.get_str_typed(name).map(|(s, _)| s)
+    }
+}
+
+/// The hive's `PATH` value and its type, for editing: an absent value is an
+/// empty `REG_EXPAND_SZ`; a value that cannot be read, or is not a string,
+/// is an error rather than something to overwrite.
+fn read_path(key: &Key) -> Result<Option<(String, REG_VALUE_TYPE)>> {
+    match key.try_get_str_typed("Path")? {
+        Some((_, ty)) if ty != REG_SZ && ty != REG_EXPAND_SZ => {
+            anyhow::bail!("the PATH value in the registry is not a string; it was left alone")
+        }
+        other => Ok(other),
     }
 }
 
@@ -190,9 +231,7 @@ pub fn delete_tree(root: HKEY, path: &str) -> Result<()> {
 /// Returns true when the value was actually changed.
 pub fn path_add(hive: Hive, dir: &str) -> Result<bool> {
     let key = Key::create(hive.hkey(), hive.environment_key())?;
-    let (current, ty) = key
-        .get_str_typed("Path")
-        .unwrap_or_else(|| (String::new(), REG_EXPAND_SZ));
+    let (current, ty) = read_path(&key)?.unwrap_or_else(|| (String::new(), REG_EXPAND_SZ));
     if path_contains(&current, dir) {
         return Ok(false);
     }
@@ -214,7 +253,7 @@ pub fn path_remove(hive: Hive, dir: &str) -> Result<bool> {
     let Ok(key) = Key::open(hive.hkey(), hive.environment_key(), true) else {
         return Ok(false);
     };
-    let Some((current, ty)) = key.get_str_typed("Path") else {
+    let Some((current, ty)) = read_path(&key)? else {
         return Ok(false);
     };
     if !path_contains(&current, dir) {

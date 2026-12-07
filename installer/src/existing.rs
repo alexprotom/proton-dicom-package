@@ -135,8 +135,11 @@ pub fn options_from(i: &Installed) -> Options {
     if m.files.is_empty() {
         return o;
     }
-    let start = crate::win::start_menu_programs().ok();
-    let desktop = crate::win::desktop_dir().ok();
+    // The scope's own folders first; an installation for all users made by
+    // an earlier setup has its shortcuts in one account's profile, which
+    // `classify_shortcut` still recognises by the path.
+    let start = i.scope.start_menu_programs().ok();
+    let desktop = i.scope.desktop_dir().ok();
     let kinds: Vec<Option<ShortcutKind>> = m
         .shortcuts
         .iter()

@@ -91,13 +91,74 @@ impl Manifest {
     }
 }
 
-/// Run the whole installation. Long steps check `cancel` between chunks.
+/// What an update still has to remember of the installation it replaces.
+///
+/// The new manifest starts empty and fills up step by step; until a step has
+/// run, the shortcuts, the `PATH` entry and the folder menu of the previous
+/// installation are still there. They stay in the manifest on disk until
+/// this run has replaced or removed them, so an update that fails half-way
+/// leaves an installation whose uninstaller - and whose next update - still
+/// knows about all of it.
+#[derive(Clone, Debug, Default)]
+struct Carried {
+    /// Files the new version no longer ships, until they are deleted.
+    files: Vec<String>,
+    /// The previous shortcuts, until the new set is in place.
+    shortcuts: Vec<PathBuf>,
+    /// The previous registry entries, while they are the ones that exist.
+    registration: Option<Registration>,
+}
+
+/// The registry side of a manifest: which hive, and what was added there.
+#[derive(Clone, Copy, Debug)]
+struct Registration {
+    machine_wide: bool,
+    path_added: bool,
+    folder_menu: bool,
+}
+
+/// The manifest to keep on disk at this moment: `new` plus everything of the
+/// previous installation this run has not dealt with yet.
+fn on_disk(new: &Manifest, carried: &Carried) -> Manifest {
+    let mut m = new.clone();
+    let key = |f: &str| f.replace('\\', "/").to_ascii_lowercase();
+    for f in &carried.files {
+        if !m.files.iter().any(|have| key(have) == key(f)) {
+            m.files.push(f.clone());
+        }
+    }
+    for s in &carried.shortcuts {
+        if !m
+            .shortcuts
+            .iter()
+            .any(|have| crate::existing::paths_equal(have, s))
+        {
+            m.shortcuts.push(s.clone());
+        }
+    }
+    if let Some(r) = carried.registration {
+        // The uninstaller looks in one hive: the previous one, as long as
+        // its entries are the ones that exist.
+        m.machine_wide = r.machine_wide;
+        m.path_added |= r.path_added;
+        m.folder_menu |= r.folder_menu;
+    }
+    m
+}
+
+/// Run the whole installation.
+///
+/// `cancel` stops a first installation between two files, and what was
+/// copied is taken away again. An update finishes its copy before it looks
+/// at `cancel`: a folder half of the old and half of the new version would
+/// be worse than either.
 pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -> Result<()> {
     let log = |s: String| sink(Event::Log(s));
     let step = |f: f32, s: &str| sink(Event::Progress(f, s.to_string()));
 
     // ---- preflight -------------------------------------------------------
     step(0.0, "Preparing");
+    let dir_is_new = !opts.dir.exists();
     std::fs::create_dir_all(&opts.dir)
         .with_context(|| format!("create install directory {}", opts.dir.display()))?;
     check_writable(&opts.dir)?;
@@ -160,7 +221,19 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
         }
     } else {
         for other in &others {
-            log(format!("Leaving {} in place", other.describe()));
+            if other.scope == opts.scope {
+                // One Apps & features entry per scope: this installation
+                // takes it over, and the copy left behind is no longer
+                // listed anywhere.
+                log(format!(
+                    "Leaving {} in place. It is no longer listed in Apps & features; \
+                     remove it later with \"{}\" --uninstall",
+                    other.describe(),
+                    other.dir.join(SETUP_EXE).display()
+                ));
+            } else {
+                log(format!("Leaving {} in place", other.describe()));
+            }
         }
     }
 
@@ -170,46 +243,67 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
         "Copying {} of program files",
         human_size(total_bytes)
     ));
+    let stop_between_files = same.is_none();
+    let mut written: Vec<String> = Vec::new();
     let mut last = 0.0f32;
-    manifest.files = payload.extract_to(&opts.dir, &[], &mut |frac, name| {
-        // The copy owns 0.05..0.75 of the bar.
-        let f = 0.05 + 0.70 * frac;
-        if f - last > 0.005 || frac >= 1.0 {
-            last = f;
-            sink(Event::Progress(f, format!("Copying {name}")));
-        }
-    })?;
-    if cancel.load(Ordering::Relaxed) {
-        return Err(failure(EXIT_CANCELLED, "cancelled"));
+    let copied = payload
+        .extract_to(&opts.dir, &[], &mut written, &mut |frac, name| {
+            // The copy owns 0.05..0.75 of the bar.
+            let f = 0.05 + 0.70 * frac;
+            if f - last > 0.005 || frac >= 1.0 {
+                last = f;
+                sink(Event::Progress(f, format!("Copying {name}")));
+            }
+            !(stop_between_files && cancel.load(Ordering::Relaxed))
+        })
+        .and_then(|()| {
+            if cancel.load(Ordering::Relaxed) {
+                Err(failure(EXIT_CANCELLED, "cancelled"))
+            } else {
+                Ok(())
+            }
+        });
+    if let Err(e) = copied {
+        // Nothing below has run: no manifest of this run, no registry
+        // entry. Without this, whatever was copied would sit in the folder
+        // with nothing that knows how to remove it.
+        abandon_copy(opts, same.as_ref(), &written, dir_is_new, &log);
+        return Err(e);
     }
+    manifest.files = written;
 
+    // On an update, what the previous installation had - the files the new
+    // version no longer ships, its shortcuts, its registry entries - stays
+    // in the manifest until this run has dealt with it (see `Carried`).
+    let mut carried = Carried::default();
+    if let Some(prev) = &same {
+        carried.files = obsolete_files(&prev.manifest.files, &manifest.files);
+        carried.shortcuts = prev.manifest.shortcuts.clone();
+        carried.registration = Some(Registration {
+            machine_wide: prev.machine_wide(),
+            path_added: prev.manifest.path_added,
+            folder_menu: prev.manifest.folder_menu,
+        });
+    }
     // The manifest is saved after every step that creates something, so an
     // installation interrupted half-way can still be uninstalled cleanly.
-    let save_manifest = |m: &Manifest| -> Result<()> {
-        std::fs::write(opts.manifest_path(), m.render())
+    let save_manifest = |m: &Manifest, carried: &Carried| -> Result<()> {
+        std::fs::write(opts.manifest_path(), on_disk(m, carried).render())
             .with_context(|| format!("write {}", opts.manifest_path().display()))
     };
-    // On an update, the files the new version no longer ships stay listed
-    // until they are gone, so an update interrupted right here still leaves
-    // an uninstaller that knows about them.
-    let obsolete = same
-        .as_ref()
-        .map(|prev| obsolete_files(&prev.manifest.files, &manifest.files))
-        .unwrap_or_default();
-    let mut interim = manifest.clone();
-    interim.files.extend(obsolete.iter().cloned());
-    save_manifest(&interim)?;
+    save_manifest(&manifest, &carried)?;
 
     // ---- files the new version no longer ships ----------------------------
     // Extracting over the old files replaced everything the new version
     // carries; what it does not carry any more would otherwise stay behind
     // for good, since the new manifest no longer lists it.
-    if !obsolete.is_empty() {
+    if !carried.files.is_empty() {
         step(0.76, "Removing files of the previous version");
-        let removed = remove_relative(&opts.dir, &obsolete, &log);
+        let removed = remove_relative(&opts.dir, &carried.files, &log);
         log(format!(
             "Removed {removed} file(s) the new version no longer ships"
         ));
+        carried.files.clear();
     }
 
     // ---- the setup program ------------------------------------------------
@@ -221,18 +315,20 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
         opts.setup_path().display()
     ));
 
-    save_manifest(&manifest)?;
+    save_manifest(&manifest, &carried)?;
 
     // ---- shortcuts --------------------------------------------------------
+    // In the scope's own folders: an installation for all users puts them
+    // where every account finds them.
     step(0.80, "Creating shortcuts");
     shortcut::init_com();
     let cmd = cmd_exe();
     let prompt_args = shell_args(&opts.shell_path(), None);
     let icon = opts.setup_path();
-    let prompt_name = format!("{APP_NAME} prompt.lnk");
     let prompt_description = "Command prompt with the Proton DICOM Package tools on PATH";
     if opts.start_menu_shortcut {
-        let link = crate::win::start_menu_programs()?.join(&prompt_name);
+        let programs = opts.scope.start_menu_programs()?;
+        let link = programs.join(prompt_shortcut_name());
         shortcut::create(&Shortcut {
             link: &link,
             target: &cmd,
@@ -243,7 +339,8 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
         })?;
         log(format!("Start menu: {}", link.display()));
         manifest.shortcuts.push(link);
-        let link = crate::win::start_menu_programs()?.join(format!("Update {APP_NAME}.lnk"));
+        save_manifest(&manifest, &carried)?;
+        let link = programs.join(update_shortcut_name());
         shortcut::create(&Shortcut {
             link: &link,
             target: &opts.setup_path(),
@@ -254,9 +351,10 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
         })?;
         log(format!("Start menu: {}", link.display()));
         manifest.shortcuts.push(link);
+        save_manifest(&manifest, &carried)?;
     }
     if opts.desktop_shortcut {
-        let link = crate::win::desktop_dir()?.join(&prompt_name);
+        let link = opts.scope.desktop_dir()?.join(prompt_shortcut_name());
         shortcut::create(&Shortcut {
             link: &link,
             target: &cmd,
@@ -267,24 +365,32 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
         })?;
         log(format!("Desktop: {}", link.display()));
         manifest.shortcuts.push(link);
+        save_manifest(&manifest, &carried)?;
     }
-    // Shortcuts the previous installation had and this one does not want.
-    if let Some(prev) = &same {
-        for link in &prev.manifest.shortcuts {
-            let kept = manifest
-                .shortcuts
-                .iter()
-                .any(|l| crate::existing::paths_equal(l, link));
-            if !kept && link.exists() {
-                match std::fs::remove_file(link) {
-                    Ok(()) => log(format!("Removed {}", link.display())),
-                    Err(e) => log(format!("Could not remove {}: {e}", link.display())),
-                }
-            }
+    // Shortcuts the previous installation had and this one does not want -
+    // or has in another place now, after a change of scope.
+    for link in std::mem::take(&mut carried.shortcuts) {
+        let kept = manifest
+            .shortcuts
+            .iter()
+            .any(|l| crate::existing::paths_equal(l, &link));
+        if kept || !link.exists() {
+            continue;
+        }
+        if !is_our_shortcut(&link) {
+            log(format!(
+                "Left {} alone: not a shortcut of this setup",
+                link.display()
+            ));
+            continue;
+        }
+        match std::fs::remove_file(&link) {
+            Ok(()) => log(format!("Removed {}", link.display())),
+            Err(e) => log(format!("Could not remove {}: {e}", link.display())),
         }
     }
 
-    save_manifest(&manifest)?;
+    save_manifest(&manifest, &carried)?;
 
     // ---- registry ---------------------------------------------------------
     step(0.85, "Registering the application");
@@ -294,13 +400,17 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
     let same_hive_prev = match &same {
         Some(prev) if prev.scope != opts.scope => {
             let prev_hive = prev.scope.hive();
-            match crate::uninstall::remove_registration(&prev.manifest, prev_hive, &log) {
+            match crate::uninstall::remove_registration(&prev.manifest, &opts.dir, prev_hive, &log)
+            {
                 Ok(()) => log(format!("Removed the entries in {}", prev_hive.label())),
                 Err(e) => log(format!(
                     "Could not remove the entries in {}: {e:#}",
                     prev_hive.label()
                 )),
             }
+            // From here on the manifest describes the new scope.
+            carried.registration = None;
+            save_manifest(&manifest, &carried)?;
             None
         }
         other => other.as_ref().map(|p| &p.manifest),
@@ -313,8 +423,12 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
         log("Added \"Open Proton DICOM prompt here\" to folders".into());
     } else if same_hive_prev.is_some_and(|m| m.folder_menu) {
         crate::uninstall::remove_folder_menu(hive)?;
+        if let Some(r) = carried.registration.as_mut() {
+            r.folder_menu = false;
+        }
         log("Removed the folder context-menu entry".into());
     }
+    save_manifest(&manifest, &carried)?;
     // `path_add` reports whether it changed anything, and on an update the
     // folder is usually on PATH already - put there by the previous
     // installation, which the manifest has to go on remembering or the
@@ -334,10 +448,54 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
         log("Removed the program folder from PATH".into());
     }
 
-    save_manifest(&manifest)?;
+    // Everything of the previous installation has been replaced or removed.
+    save_manifest(&manifest, &Carried::default())?;
 
     step(1.0, "Installation complete");
     Ok(())
+}
+
+/// The copy stopped - cancelled, or a file could not be written - before
+/// this run recorded anything. Leave the folder in a state something can
+/// still clean up.
+fn abandon_copy(
+    opts: &Options,
+    prev: Option<&crate::existing::Installed>,
+    written: &[String],
+    dir_is_new: bool,
+    log: &dyn Fn(String),
+) {
+    match prev {
+        // An update: the previous manifest stays the truth, and learns about
+        // the files this run added to the folder.
+        Some(prev) => {
+            let mut m = prev.manifest.clone();
+            if m.version.is_empty() {
+                m.version = prev.version.clone();
+            }
+            let carried = Carried {
+                files: written.to_vec(),
+                ..Carried::default()
+            };
+            if let Err(e) = std::fs::write(opts.manifest_path(), on_disk(&m, &carried).render()) {
+                log(format!(
+                    "Could not update {}: {e}",
+                    opts.manifest_path().display()
+                ));
+            }
+        }
+        // A first installation: take back what was copied.
+        None => {
+            let removed = remove_relative(&opts.dir, written, log);
+            if dir_is_new {
+                // Only succeeds when the folder is empty again.
+                let _ = std::fs::remove_dir(&opts.dir);
+            }
+            if removed > 0 {
+                log(format!("Removed the {removed} file(s) copied so far"));
+            }
+        }
+    }
 }
 
 /// The setup program kept in the folder is this very binary with the
@@ -516,22 +674,6 @@ fn remove_relative(dir: &Path, rels: &[String], log: &dyn Fn(String)) -> usize {
     removed
 }
 
-/// `dir` joined with a manifest entry, refusing anything that would climb
-/// out of it - the manifest is a text file anyone can edit.
-fn safe_relative(dir: &Path, rel: &str) -> Option<PathBuf> {
-    let mut out = dir.to_path_buf();
-    for part in rel.split(['/', '\\']) {
-        if part.is_empty() || part == "." {
-            continue;
-        }
-        if part == ".." || part.contains(':') {
-            return None;
-        }
-        out.push(part);
-    }
-    (out != dir).then_some(out)
-}
-
 /// Writability probe - cheaper and more honest than inspecting ACLs.
 fn check_writable(dir: &Path) -> Result<()> {
     let probe = dir.join(".pdp-write-test");
@@ -593,19 +735,136 @@ mod update_tests {
         assert!(obsolete_files(&files, &files).is_empty());
     }
 
+    /// An update that fails after the copy must not leave a manifest that
+    /// has forgotten the PATH entry, the folder menu and the shortcuts of
+    /// the installation it was replacing: nothing would ever remove them.
     #[test]
-    fn a_manifest_entry_cannot_reach_outside_the_folder() {
-        let dir = Path::new("/inst");
+    fn an_unfinished_update_still_lists_what_the_previous_installation_had() {
+        let new = Manifest {
+            version: "0.2.0".into(),
+            install_dir: PathBuf::from(r"C:\PDP"),
+            files: strings(&["prad-rti-gen.exe", "docs/prad-rti-gen.md"]),
+            ..Manifest::default()
+        };
+        let link = PathBuf::from(r"C:\Users\a\Desktop\Proton DICOM Package prompt.lnk");
+        let carried = Carried {
+            files: strings(&["retired-tool.exe", "DOCS/prad-rti-gen.md"]),
+            shortcuts: vec![link.clone()],
+            registration: Some(Registration {
+                machine_wide: true,
+                path_added: true,
+                folder_menu: true,
+            }),
+        };
+        let m = on_disk(&new, &carried);
         assert_eq!(
-            safe_relative(dir, "docs/a.md"),
-            Some(PathBuf::from("/inst/docs/a.md"))
+            m.files,
+            strings(&[
+                "prad-rti-gen.exe",
+                "docs/prad-rti-gen.md",
+                "retired-tool.exe"
+            ]),
+            "obsolete files stay listed, once"
         );
-        assert_eq!(safe_relative(dir, "../other/file"), None);
-        assert_eq!(safe_relative(dir, "C:/Windows/x.dll"), None);
+        assert_eq!(m.shortcuts, vec![link]);
+        assert!(m.machine_wide && m.path_added && m.folder_menu);
+        assert_eq!(m.version, "0.2.0");
+
+        // Once every step has run, the manifest is the new one alone.
+        let done = on_disk(&new, &Carried::default());
+        assert_eq!(done.files, new.files);
+        assert!(done.shortcuts.is_empty());
+        assert!(!done.machine_wide && !done.path_added && !done.folder_menu);
+    }
+
+    /// A first installation that stops during the copy has no manifest and
+    /// no Apps & features entry yet: nothing would ever remove what was
+    /// copied, so it is taken back - and only that.
+    #[test]
+    fn a_first_installation_that_stops_takes_its_files_back() {
+        let root = std::env::temp_dir().join(format!("pdp-abandon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("Proton DICOM Package");
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join("prad-rti-gen.exe"), b"x").unwrap();
+        std::fs::write(dir.join("docs").join("a.md"), b"x").unwrap();
+        let opts = Options {
+            dir: dir.clone(),
+            ..Options::default()
+        };
+        let written = strings(&["prad-rti-gen.exe", "docs/a.md"]);
+        abandon_copy(&opts, None, &written, true, &|_| {});
+        assert!(!dir.exists(), "the folder this run created is gone again");
+
+        // A folder that was there before keeps what the user had in it.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("prad-rti-gen.exe"), b"x").unwrap();
+        std::fs::write(dir.join("prad-rti-gen.toml"), b"mine").unwrap();
+        abandon_copy(&opts, None, &strings(&["prad-rti-gen.exe"]), false, &|_| {});
+        assert!(!dir.join("prad-rti-gen.exe").exists());
+        assert!(dir.join("prad-rti-gen.toml").exists());
+        assert!(!opts.manifest_path().exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An update that stops during the copy keeps the previous manifest -
+    /// shortcuts, PATH and all - and adds the files this run brought.
+    #[test]
+    fn an_update_that_stops_keeps_the_previous_manifest_and_adds_the_new_files() {
+        let root = std::env::temp_dir().join(format!("pdp-abandon-upd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let opts = Options {
+            dir: root.clone(),
+            ..Options::default()
+        };
+        let link = PathBuf::from(r"C:\Users\a\Desktop\Proton DICOM Package prompt.lnk");
+        let prev = crate::existing::Installed {
+            scope: Scope::CurrentUser,
+            dir: root.clone(),
+            version: "0.1.0".into(),
+            manifest: Manifest {
+                version: "0.1.0".into(),
+                install_dir: root.clone(),
+                path_added: true,
+                folder_menu: true,
+                files: strings(&["prad-rti-gen.exe", "pdp-setup.exe"]),
+                shortcuts: vec![link.clone()],
+                ..Manifest::default()
+            },
+        };
+        let written = strings(&["prad-rti-gen.exe", "new-tool.exe"]);
+        abandon_copy(&opts, Some(&prev), &written, false, &|_| {});
+        let m = Manifest::parse(&std::fs::read_to_string(opts.manifest_path()).unwrap());
+        assert_eq!(m.version, "0.1.0", "still the installed version");
         assert_eq!(
-            safe_relative(dir, "./"),
-            None,
-            "and never names the folder itself"
+            m.files,
+            strings(&["prad-rti-gen.exe", "pdp-setup.exe", "new-tool.exe"])
         );
+        assert_eq!(m.shortcuts, vec![link]);
+        assert!(m.path_added && m.folder_menu);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_manifest_round_trips() {
+        let m = Manifest {
+            version: "0.1.1".into(),
+            install_dir: PathBuf::from(r"C:\Program Files\Proton DICOM Package"),
+            machine_wide: true,
+            path_added: true,
+            folder_menu: false,
+            files: strings(&["prad-rti-gen.exe", "docs/prad-rti-gen.md"]),
+            shortcuts: vec![PathBuf::from(r"C:\x\Proton DICOM Package prompt.lnk")],
+        };
+        let back = Manifest::parse(&m.render());
+        assert_eq!(back.version, m.version);
+        assert_eq!(back.install_dir, m.install_dir);
+        assert_eq!(
+            (back.machine_wide, back.path_added, back.folder_menu),
+            (true, true, false)
+        );
+        assert_eq!(back.files, m.files);
+        assert_eq!(back.shortcuts, m.shortcuts);
     }
 }

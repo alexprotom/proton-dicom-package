@@ -134,7 +134,7 @@ pub fn run_update(silent: bool) -> Result<u8> {
 
 pub fn run_uninstall(target: Target, silent: bool) -> Result<()> {
     println!("\nUninstall {APP_NAME}\n");
-    println!("Install folder : {}", target.manifest.install_dir.display());
+    println!("Install folder : {}", target.dir.display());
     if !silent && !ask_yes_no("Remove this installation?", true)? {
         println!("Cancelled.");
         return Ok(());

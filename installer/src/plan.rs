@@ -90,6 +90,89 @@ impl Scope {
             Scope::AllUsers => "All users (requires administrator rights)",
         }
     }
+
+    /// Start Menu ▸ Programs for this scope: the user's own, or the one
+    /// every account sees. An installation for all users that put its
+    /// shortcuts into the profile of whoever ran the setup would leave
+    /// everybody else without them.
+    pub fn start_menu_programs(self) -> anyhow::Result<PathBuf> {
+        match self {
+            Scope::CurrentUser => crate::win::start_menu_programs(),
+            Scope::AllUsers => crate::win::common_start_menu_programs(),
+        }
+    }
+
+    /// The desktop for this scope: the user's own, or the public one.
+    pub fn desktop_dir(self) -> anyhow::Result<PathBuf> {
+        match self {
+            Scope::CurrentUser => crate::win::desktop_dir(),
+            Scope::AllUsers => crate::win::public_desktop_dir(),
+        }
+    }
+}
+
+/// File name of the shortcut to the Proton DICOM prompt (Start menu, desktop).
+pub fn prompt_shortcut_name() -> String {
+    format!("{APP_NAME} prompt.lnk")
+}
+
+/// File name of the Start-menu shortcut that runs `pdp-setup --update`.
+pub fn update_shortcut_name() -> String {
+    format!("Update {APP_NAME}.lnk")
+}
+
+/// True when `link` carries the name of a shortcut this setup creates. The
+/// manifest lists shortcuts by absolute path and is a text file anyone can
+/// edit, so only files with these names are ever deleted on its word.
+pub fn is_our_shortcut(link: &Path) -> bool {
+    link.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+        n.eq_ignore_ascii_case(&prompt_shortcut_name())
+            || n.eq_ignore_ascii_case(&update_shortcut_name())
+    })
+}
+
+/// `dir` joined with a manifest entry (relative, `/`- or `\`-separated),
+/// refusing anything that would climb out of it or name the folder itself -
+/// the manifest is a text file anyone can edit.
+pub fn safe_relative(dir: &Path, rel: &str) -> Option<PathBuf> {
+    let mut out = dir.to_path_buf();
+    for part in rel.split(['/', '\\']) {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." || part.contains(':') {
+            return None;
+        }
+        out.push(part);
+    }
+    (out != dir).then_some(out)
+}
+
+/// Quote one argument for a Windows command line, the way the C runtime (and
+/// Rust's `std::env::args`) reads it back: backslashes are literal except in
+/// front of a quote, so the ones at the end of the value are doubled - or
+/// `"D:\Apps\"` would end in an escaped quote and swallow every argument
+/// after it.
+pub fn quote_arg(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        if c == '\\' {
+            backslashes += 1;
+        } else {
+            if c == '"' {
+                // The run of backslashes before a quote is doubled, and one
+                // more escapes the quote itself.
+                out.extend(std::iter::repeat_n('\\', backslashes + 1));
+            }
+            backslashes = 0;
+        }
+        out.push(c);
+    }
+    out.extend(std::iter::repeat_n('\\', backslashes));
+    out.push('"');
+    out
 }
 
 /// Everything the user can decide before the copy starts.
@@ -252,6 +335,46 @@ mod tests {
             shell_args(script, Some("%V")),
             r#"/k ""C:\Program Files\Proton DICOM Package\pdp-shell.cmd" "%V"""#
         );
+    }
+
+    #[test]
+    fn a_trailing_backslash_does_not_escape_the_closing_quote() {
+        assert_eq!(quote_arg(r"D:\Apps\PDP"), r#""D:\Apps\PDP""#);
+        assert_eq!(quote_arg(r"D:\Apps\"), r#""D:\Apps\\""#);
+        assert_eq!(quote_arg(r"D:\"), r#""D:\\""#);
+        assert_eq!(quote_arg(r#"a\"b"#), r#""a\\\"b""#);
+        assert_eq!(quote_arg(""), r#""""#);
+    }
+
+    #[test]
+    fn a_manifest_entry_cannot_reach_outside_the_folder() {
+        let dir = Path::new("/inst");
+        assert_eq!(
+            safe_relative(dir, "docs/a.md"),
+            Some(PathBuf::from("/inst/docs/a.md"))
+        );
+        assert_eq!(safe_relative(dir, "../other/file"), None);
+        assert_eq!(safe_relative(dir, r"docs\..\..\x"), None);
+        assert_eq!(safe_relative(dir, "C:/Windows/x.dll"), None);
+        assert_eq!(
+            safe_relative(dir, "./"),
+            None,
+            "and never names the folder itself"
+        );
+    }
+
+    #[test]
+    fn only_shortcuts_with_our_names_are_ours() {
+        assert!(is_our_shortcut(Path::new(
+            r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Proton DICOM Package prompt.lnk"
+        )));
+        assert!(is_our_shortcut(Path::new(
+            r"C:\Users\a\Desktop\update proton dicom package.LNK"
+        )));
+        assert!(!is_our_shortcut(Path::new(
+            r"C:\Users\a\Documents\thesis.docx"
+        )));
+        assert!(!is_our_shortcut(Path::new(r"C:\Users\a\Desktop\Other.lnk")));
     }
 
     #[test]

@@ -51,6 +51,46 @@ fn as_index(s: &str, what: &str, line_no: usize) -> Result<i64, String> {
     Ok(r as i64)
 }
 
+/// Largest grid that is allocated whatever the number of entries (2048 x 2048).
+const DENSE_CELLS: u64 = 1 << 22;
+/// Largest grid that is allocated at all: 2^28 cells, 2 GiB of WEPL values.
+const MAX_CELLS: u64 = 1 << 28;
+/// Beyond [`DENSE_CELLS`], a grid needs at least one entry per this many cells.
+const MAX_CELLS_PER_ENTRY: u64 = 64;
+
+/// Columns and rows of the grid spanned by the bin indices, or why it is not
+/// a usable image.
+///
+/// The indices come straight from a text file, so nothing is assumed about
+/// them: the spans are computed without overflow, each side has to fit a
+/// DICOM image (65535), and a grid that is large *and* almost empty is
+/// refused - one stray index (a corrupt row, a wrong column) would otherwise
+/// ask for gigabytes and take the whole run down instead of failing this
+/// one file.
+fn grid_size(x: (i64, i64), y: (i64, i64), entries: usize) -> Result<(usize, usize), String> {
+    let span = |(lo, hi): (i64, i64)| {
+        hi.checked_sub(lo)
+            .and_then(|d| d.checked_add(1))
+            .filter(|n| (1..=65535).contains(n))
+    };
+    let (Some(cols), Some(rows)) = (span(x), span(y)) else {
+        return Err(format!(
+            "bin indices x {}..{}, y {}..{} span more than 65535 pixels, too large for DICOM",
+            x.0, x.1, y.0, y.1
+        ));
+    };
+    let cells = cols as u64 * rows as u64;
+    let sparse = cells > DENSE_CELLS && cells / MAX_CELLS_PER_ENTRY > entries as u64;
+    if cells > MAX_CELLS || sparse {
+        return Err(format!(
+            "bin indices x {}..{}, y {}..{} make a {cols} x {rows} grid from only {entries} \
+             entries - is there a stray index in the file?",
+            x.0, x.1, y.0, y.1
+        ));
+    }
+    Ok((cols as usize, rows as usize))
+}
+
 pub fn read_root_scan(path: &Path, cfg: &InputCfg) -> Result<Image, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read file: {e}"))?;
 
@@ -109,11 +149,7 @@ pub fn read_root_scan(path: &Path, cfg: &InputCfg) -> Result<Image, String> {
         y0 = y0.min(y);
         y1 = y1.max(y);
     }
-    let cols = (x1 - x0 + 1) as usize;
-    let rows = (y1 - y0 + 1) as usize;
-    if cols > 65535 || rows > 65535 {
-        return Err(format!("grid {cols} x {rows} is too large for DICOM"));
-    }
+    let (cols, rows) = grid_size((x0, x1), (y0, y1), points.len())?;
 
     let mut data = vec![f64::NAN; rows * cols];
     let mut filled = vec![false; rows * cols];
@@ -219,5 +255,41 @@ Type <CR> to continue or q to quit ==>
         );
         let err = read_root_scan(&write("d.txt", &text), &cfg).err().unwrap();
         assert!(err.contains("not an integer"), "{err}");
+    }
+
+    #[test]
+    fn a_stray_index_fails_the_file_instead_of_exhausting_memory() {
+        let cfg = Config::default_config().input;
+        // One corrupt row far outside the rest: 60001 x 60001 cells.
+        let text = SCAN.replace(
+            "*         2 *         0 *       4.5 *",
+            "*     60000 *     60000 *       4.5 *",
+        );
+        let err = read_root_scan(&write("e.txt", &text), &cfg).err().unwrap();
+        assert!(err.contains("stray index"), "{err}");
+        // Indices no integer type holds: the span must not overflow.
+        let text = SCAN.replace(
+            "*         2 *         0 *       4.5 *",
+            "*     1e300 *    -1e300 *       4.5 *",
+        );
+        let err = read_root_scan(&write("f.txt", &text), &cfg).err().unwrap();
+        assert!(err.contains("too large"), "{err}");
+    }
+
+    #[test]
+    fn grids_are_sized_from_the_index_spans() {
+        assert_eq!(grid_size((0, 2), (0, 1), 5), Ok((3, 2)));
+        assert_eq!(grid_size((-4, 4), (10, 10), 9), Ok((9, 1)));
+        // A full 4096 x 4096 radiograph, and one with gaps, are fine.
+        assert_eq!(
+            grid_size((0, 4095), (0, 4095), 4096 * 4096),
+            Ok((4096, 4096))
+        );
+        assert!(grid_size((0, 4095), (0, 4095), 4096 * 4096 / 10).is_ok());
+        // A small grid may be as empty as it likes.
+        assert!(grid_size((0, 2047), (0, 2047), 1).is_ok());
+        assert!(grid_size((0, 65535), (0, 0), 65536).is_err());
+        assert!(grid_size((0, 30000), (0, 30000), usize::MAX).is_err());
+        assert!(grid_size((i64::MIN, i64::MAX), (0, 0), 2).is_err());
     }
 }

@@ -132,7 +132,14 @@ impl Payload {
 
     /// Write the payload into `dest`, leaving out the entries named in
     /// `skip`, and reporting progress as `(fraction, current file name)`.
-    /// Returns the relative paths written.
+    ///
+    /// Every relative path is pushed onto `written` *before* its file is
+    /// created, so the list is complete whenever this returns - with an
+    /// error or without: the caller can then record or take back exactly
+    /// what reached the disk, a half-written file included.
+    ///
+    /// `progress` is called before each file and answers whether to go on;
+    /// `false` stops the copy there with a "cancelled" failure.
     ///
     /// `skip` is what makes a component optional: an installer carries every
     /// file it could install, and an unticked box means the file is passed
@@ -142,9 +149,11 @@ impl Payload {
         &self,
         dest: &Path,
         skip: &[&str],
-        progress: &mut dyn FnMut(f32, &str),
-    ) -> Result<Vec<String>> {
+        written: &mut Vec<String>,
+        progress: &mut dyn FnMut(f32, &str) -> bool,
+    ) -> Result<()> {
         let skipped = |name: &str| skip.iter().any(|s| s.eq_ignore_ascii_case(name));
+        let cancelled = || crate::plan::failure(crate::plan::EXIT_CANCELLED, "cancelled");
         let entries = self.entries()?;
         let total: u64 = entries
             .iter()
@@ -153,7 +162,6 @@ impl Payload {
             .sum::<u64>()
             .max(1);
         let mut done: u64 = 0;
-        let mut written = Vec::with_capacity(entries.len());
         match self {
             Payload::Embedded { .. } => {
                 let mut zip = self.open_zip()?;
@@ -167,7 +175,10 @@ impl Payload {
                         continue;
                     }
                     let out = safe_join(dest, &name)?;
-                    progress(done as f32 / total as f32, &name);
+                    if !progress(done as f32 / total as f32, &name) {
+                        return Err(cancelled());
+                    }
+                    written.push(name);
                     if let Some(parent) = out.parent() {
                         std::fs::create_dir_all(parent)
                             .with_context(|| format!("create {}", parent.display()))?;
@@ -177,8 +188,9 @@ impl Payload {
                     );
                     std::io::copy(&mut f, &mut w)
                         .with_context(|| format!("write {}", out.display()))?;
+                    std::io::Write::flush(&mut w)
+                        .with_context(|| format!("write {}", out.display()))?;
                     done += f.size();
-                    written.push(name);
                 }
             }
             Payload::Directory(dir) => {
@@ -188,19 +200,21 @@ impl Payload {
                     }
                     let src = dir.join(&e.name);
                     let out = safe_join(dest, &e.name)?;
-                    progress(done as f32 / total as f32, &e.name);
+                    if !progress(done as f32 / total as f32, &e.name) {
+                        return Err(cancelled());
+                    }
+                    written.push(e.name);
                     if let Some(parent) = out.parent() {
                         std::fs::create_dir_all(parent)?;
                     }
                     std::fs::copy(&src, &out)
                         .with_context(|| format!("copy {} -> {}", src.display(), out.display()))?;
                     done += e.size;
-                    written.push(e.name);
                 }
             }
         }
         progress(1.0, "");
-        Ok(written)
+        Ok(())
     }
 
     fn open_zip(&self) -> Result<zip::ZipArchive<Section>> {
@@ -296,5 +310,83 @@ impl Seek for Section {
         }
         self.pos = (new as u64).min(self.len);
         Ok(self.pos)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A `payload/` folder with three files, and an empty folder to copy into.
+    fn fixture(name: &str) -> (Payload, PathBuf) {
+        let root = std::env::temp_dir().join(format!("pdp-payload-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let src = root.join("payload");
+        std::fs::create_dir_all(src.join("docs")).unwrap();
+        std::fs::write(src.join("a.exe"), b"aaaa").unwrap();
+        std::fs::write(src.join("b.exe"), b"bbbb").unwrap();
+        std::fs::write(src.join("docs").join("c.md"), b"cccc").unwrap();
+        let dest = root.join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        (Payload::Directory(src), dest)
+    }
+
+    #[test]
+    fn everything_that_was_copied_is_reported() {
+        let (payload, dest) = fixture("all");
+        let mut written = Vec::new();
+        payload
+            .extract_to(&dest, &[], &mut written, &mut |_, _| true)
+            .unwrap();
+        written.sort();
+        assert_eq!(written, ["a.exe", "b.exe", "docs/c.md"]);
+        assert_eq!(
+            std::fs::read(dest.join("docs").join("c.md")).unwrap(),
+            b"cccc"
+        );
+    }
+
+    /// The caller takes back - or records - what `written` lists, so the
+    /// list has to be exact when the copy stops early.
+    #[test]
+    fn a_cancelled_copy_reports_exactly_what_reached_the_disk() {
+        let (payload, dest) = fixture("cancel");
+        let mut written = Vec::new();
+        let mut calls = 0;
+        let err = payload
+            .extract_to(&dest, &[], &mut written, &mut |_, _| {
+                calls += 1;
+                calls < 3
+            })
+            .unwrap_err();
+        assert_eq!(crate::plan::exit_code_of(&err), crate::plan::EXIT_CANCELLED);
+        assert_eq!(
+            written.len(),
+            2,
+            "two files were started, the third was not"
+        );
+        let mut on_disk: Vec<String> = walkdir::WalkDir::new(&dest)
+            .into_iter()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().is_file())
+            .map(|e| {
+                e.path()
+                    .strip_prefix(&dest)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        on_disk.sort();
+        written.sort();
+        assert_eq!(on_disk, written);
+    }
+
+    #[test]
+    fn unsafe_payload_paths_are_refused() {
+        let dest = Path::new("/inst");
+        assert!(safe_join(dest, "docs/a.md").is_ok());
+        assert!(safe_join(dest, "../x").is_err());
+        assert!(safe_join(dest, "C:/Windows/x.dll").is_err());
     }
 }

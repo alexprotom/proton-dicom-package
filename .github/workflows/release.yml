@@ -387,9 +387,13 @@ jobs:
         if: env.WINGET_TOKEN == ''
         run: echo "WINGET_TOKEN is not set - skipping the winget submission."
 
+      # Pinned to a commit, not a branch: this step is handed WINGET_TOKEN,
+      # and a branch or tag can be moved to code nobody here has looked at.
+      # To update, read the new commit and replace the hash (and the tag in
+      # the comment).
       - name: Submit the new version to winget-pkgs
         if: env.WINGET_TOKEN != ''
-        uses: vedantmgoyal9/winget-releaser@main
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
         with:
           identifier: PDP.ProtonDICOMPackage
           version: ${{ needs.version.outputs.version }}

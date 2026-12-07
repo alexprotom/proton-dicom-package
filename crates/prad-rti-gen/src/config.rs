@@ -158,11 +158,58 @@ impl Config {
 
     fn validate(&self) -> Result<(), String> {
         let im = &self.image;
-        if im.rescale_slope.is_nan() || im.rescale_slope <= 0.0 {
+        let g = &self.geometry;
+        // TOML has `nan` and `inf`; DICOM has neither - not as a 16-bit
+        // pixel and not as a Decimal String. A NaN for missing pixels in
+        // particular would not mark them: it would be stored as the largest
+        // pixel value.
+        if !self.input.missing_value.is_finite() {
+            return Err(
+                "input.missing_value must be a finite number (DICOM pixels cannot hold NaN; \
+                 use a value outside the WEPL range, e.g. 0)"
+                    .into(),
+            );
+        }
+        if !im.rescale_slope.is_finite() || im.rescale_slope <= 0.0 {
             return Err("image.rescale_slope must be > 0".into());
         }
-        if im.pixel_spacing_mm.iter().any(|v| v.is_nan() || *v <= 0.0) {
+        if im
+            .pixel_spacing_mm
+            .iter()
+            .any(|v| !v.is_finite() || *v <= 0.0)
+        {
             return Err("image.pixel_spacing_mm values must be > 0".into());
+        }
+        let numbers: [(&str, &[f64]); 9] = [
+            ("image.rt_image_position_mm", &im.rt_image_position_mm),
+            ("image.window", &im.window),
+            (
+                "geometry.radiation_machine_sad_mm",
+                &[g.radiation_machine_sad_mm],
+            ),
+            ("geometry.rt_image_sid_mm", &[g.rt_image_sid_mm]),
+            ("geometry.gantry_angle_deg", &[g.gantry_angle_deg]),
+            (
+                "geometry.beam_limiting_device_angle_deg",
+                &[g.beam_limiting_device_angle_deg],
+            ),
+            (
+                "geometry.patient_support_angle_deg",
+                &[g.patient_support_angle_deg],
+            ),
+            (
+                "geometry.x_ray_image_receptor_angle_deg",
+                &[g.x_ray_image_receptor_angle_deg],
+            ),
+            (
+                "geometry.x_ray_image_receptor_translation_mm",
+                &g.x_ray_image_receptor_translation_mm,
+            ),
+        ];
+        for (name, values) in numbers {
+            if values.iter().any(|v| !v.is_finite()) {
+                return Err(format!("{name} must be finite (no nan or inf)"));
+            }
         }
         if !matches!(im.rt_image_position_mm.len(), 0 | 2) {
             return Err("image.rt_image_position_mm must be [] or [x, y]".into());
@@ -238,6 +285,44 @@ mod tests {
         let p = dir.join("typo.toml");
         std::fs::write(&p, "[image]\npixel_spacing = [1, 1]\n").unwrap();
         assert!(Config::load(&p).unwrap_err().contains("unknown field"));
+    }
+
+    #[test]
+    fn nan_and_inf_are_rejected() {
+        let dir = std::env::temp_dir().join(format!("prad-rti-gen-cfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text, key) in [
+            (
+                "nan.toml",
+                "[input]\nmissing_value = nan\n",
+                "input.missing_value",
+            ),
+            (
+                "inf.toml",
+                "[input]\nmissing_value = inf\n",
+                "input.missing_value",
+            ),
+            (
+                "slope.toml",
+                "[image]\nrescale_slope = inf\n",
+                "image.rescale_slope",
+            ),
+            (
+                "window.toml",
+                "[image]\nwindow = [nan, 100.0]\n",
+                "image.window",
+            ),
+            (
+                "gantry.toml",
+                "[geometry]\ngantry_angle_deg = nan\n",
+                "geometry.gantry_angle_deg",
+            ),
+        ] {
+            let p = dir.join(file);
+            std::fs::write(&p, text).unwrap();
+            let err = Config::load(&p).unwrap_err();
+            assert!(err.contains(key), "{file}: {err}");
+        }
     }
 
     #[test]

@@ -90,7 +90,43 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
-        (Some(x), Some(y)) => x.cmp(y),
+        (Some(x), Some(y)) => compare_natural(x, y),
+    }
+}
+
+/// Compare two pre-release suffixes with their numbers read as numbers:
+/// `rc10` comes after `rc2`, and `rc.10` after `rc.2`, which plain text
+/// order gets the wrong way round.
+fn compare_natural(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a, b);
+    loop {
+        match (a.is_empty(), b.is_empty()) {
+            (true, true) => return Ordering::Equal,
+            (true, false) => return Ordering::Less,
+            (false, true) => return Ordering::Greater,
+            (false, false) => {}
+        }
+        let digits = |s: &str| s.len() - s.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let (na, nb) = (digits(a), digits(b));
+        if na > 0 && nb > 0 {
+            // Without leading zeros a longer run of digits is a larger
+            // number, and equally long runs compare as text - no parsing,
+            // so no overflow however long the number.
+            let x = a[..na].trim_start_matches('0');
+            let y = b[..nb].trim_start_matches('0');
+            match x.len().cmp(&y.len()).then_with(|| x.cmp(y)) {
+                Ordering::Equal => {}
+                other => return other,
+            }
+            (a, b) = (&a[na..], &b[nb..]);
+        } else {
+            let (ca, cb) = (a.chars().next().unwrap(), b.chars().next().unwrap());
+            match ca.cmp(&cb) {
+                Ordering::Equal => {}
+                other => return other,
+            }
+            (a, b) = (&a[ca.len_utf8()..], &b[cb.len_utf8()..]);
+        }
     }
 }
 
@@ -141,6 +177,15 @@ mod tests {
         assert_eq!(compare_versions("0.9.0-rc1", "0.9.0"), Less);
         assert_eq!(compare_versions("0.9.0-rc2", "0.9.0-rc1"), Greater);
         assert_eq!(compare_versions("0.9.0-rc1", "0.8.9"), Greater);
+    }
+
+    #[test]
+    fn pre_release_numbers_compare_as_numbers() {
+        assert_eq!(compare_versions("0.9.0-rc10", "0.9.0-rc2"), Greater);
+        assert_eq!(compare_versions("0.9.0-rc.2", "0.9.0-rc.10"), Less);
+        assert_eq!(compare_versions("0.9.0-beta3", "0.9.0-rc1"), Less);
+        assert_eq!(compare_versions("0.9.0-rc01", "0.9.0-rc1"), Equal);
+        assert_eq!(compare_versions("0.9.0-rc1", "0.9.0-rc1.1"), Less);
     }
 
     #[test]
