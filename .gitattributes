@@ -5,6 +5,8 @@
 
 *.ico binary
 *.png binary
+# ROOT files: the small fixtures of the tests (crates/*/tests/data).
+*.root binary
 
 # Test data: proton radiographs (ROOT TTree::Scan text, ~8 MB each) in Git LFS.
 # CI checks out without LFS (actions/checkout's default), so it never spends

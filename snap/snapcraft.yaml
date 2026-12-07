@@ -12,8 +12,11 @@ description: |
   Tools:
 
   * prad-rti-gen - converts proton radiography WEPL maps (ROOT TTree::Scan
-    text output) into DICOM RT Image files, one series per run, configured
-    by a TOML file (units, pixel spacing, SAD/SID, angles, patient/study).
+    text output) into DICOM RT Image files, one series per run, and
+    reconstructed proton CT volumes (ROOT ntuples with the relative stopping
+    power) into DICOM CT Image series with a chosen slice thickness.
+    Configured by a TOML file (units, pixel spacing, SAD/SID, angles,
+    orientation, patient/study).
 
   The commands are proton-dicom-package.<tool>, for example
   `proton-dicom-package.prad-rti-gen --help`. A short name is one alias away:
