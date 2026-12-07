@@ -5,7 +5,7 @@ written in Rust. For research and QA - **not a medical device**.
 
 | tool | does |
 |---|---|
-| [`prad-rti-gen`](docs/prad-rti-gen.md) | converts proton radiography WEPL maps (ROOT `TTree::Scan` text output) into DICOM RT Image files |
+| [`prad-rti-gen`](docs/prad-rti-gen.md) | converts proton radiography WEPL maps (ROOT `TTree::Scan` text output) into DICOM RT Image files, and reconstructed proton CT volumes (ROOT ntuples with the RSP) into DICOM CT Image series with a chosen slice thickness |
 
 More tools for proton radiographs and CT will join it; they share one
 version, one installer and one snap.
@@ -48,6 +48,7 @@ cargo install --path crates/prad-rti-gen
 cd D:\data\cylindrical-phantom
 prad-rti-gen --init-config                 # writes prad-rti-gen.toml; edit pixel size, SAD/SID, …
 prad-rti-gen RG_Output_*.txt -o dicom      # one RT Image per projection, one series
+prad-rti-gen RSP_7.root -o dicom --slice-thickness 3   # proton CT volume -> CT series in 3 mm slices
 ```
 
 ## Repository
@@ -58,7 +59,8 @@ crates/                one crate per tool (a Cargo workspace; shared version in 
 installer/             Windows installer (pdp-setup, pdp-pack) - its own workspace
 snap/snapcraft.yaml    snap recipe
 docs/                  documentation, shipped with the installer and the tarball
-data-test/             test radiographs (Git LFS)
+data-test/             test radiographs (Git LFS); the small ROOT files the tests read
+                       are in crates/prad-rti-gen/tests/data/
 assets/                icon
 .github/workflows/     ci.yml (pull requests), release.yml (push to main), snap.yml
 ```

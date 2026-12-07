@@ -1,6 +1,6 @@
 [package]
 name = "prad-rti-gen"
-description = "Convert proton radiography WEPL maps (ROOT TTree::Scan text output) to DICOM RT Image"
+description = "Convert proton radiography WEPL maps (ROOT TTree::Scan text output) to DICOM RT Image, and proton CT volumes (ROOT ntuples) to DICOM CT Image series"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,6 +14,7 @@ clap.workspace = true
 dicom-core.workspace = true
 dicom-dictionary-std.workspace = true
 dicom-object.workspace = true
+miniz_oxide.workspace = true
 serde.workspace = true
 toml.workspace = true
 uuid.workspace = true

@@ -21,7 +21,7 @@ image.
 | `installer/` | `pdp-setup` (Windows installer) and `pdp-pack` | **its own workspace**, edition 2021, builds for Windows only |
 | `snap/snapcraft.yaml` | snap recipe | every tool is listed here by hand (CI checks it) |
 | `docs/` | user documentation | shipped inside the installer and the tarball |
-| `data-test/` | test radiographs | Git LFS; CI checks out without LFS |
+| `data-test/` | test radiographs | Git LFS; CI checks out without LFS. Fixtures that tests need live in `crates/<tool>/tests/data/` |
 | `.github/` | `ci.yml` (pull requests), `release.yml` (push to `main`), `snap.yml` | |
 
 `cargo` in the repository root never builds the installer, and the other way
@@ -93,6 +93,32 @@ installation. CI runs it on a throw-away runner.
   `ds()` keeps Decimal Strings within 16 characters.
 * Input files are untrusted text: sizes derived from them are computed with
   checked arithmetic and bounded before anything is allocated.
+* Two paths, chosen by the extension: `*.txt` radiograph -> RT Image
+  (`reader.rs`, `rtimage.rs`), `*.root` volume -> CT Image series
+  (`rootfile.rs`, `volume.rs`, `ctimage.rs`). `dicom.rs` holds what both
+  writers share.
+* `rootfile.rs` is a hand-written reader for exactly what a ROOT 6
+  `TNtuple` needs (TTree v20, TBranch v13, `TLeafF`, zlib or uncompressed,
+  baskets on disk or embedded). Anything else is refused by name; do not
+  widen it without a file written by ROOT to test against. Every length and
+  offset from the file is checked against the bytes that are there, and
+  every streamed object has to end where its byte count says.
+* The fixtures in `crates/prad-rti-gen/tests/data/*.root` are written by
+  ROOT itself (`make-fixtures.C` there), not by test code, and are ordinary
+  Git files, not LFS: CI needs them.
+* A volume is all or nothing: every voxel of the grid exactly once, finite,
+  inside the grid - otherwise the file fails. No `missing_value` here.
+* Volume pixels are signed 16-bit, `pixel = RSP / rescale_slope`, the same
+  for both output scales; only the Rescale tags differ. One slope for the
+  whole series.
+* A slice is the overlap-weighted mean of the voxel layers in its
+  thickness (`volume::slabs`); the native thickness must stay an exact copy.
+* Orientation comes only from `volume.patient_axes`. The geometry test in
+  `volume.rs` checks every pixel's patient position for all 144 axis
+  combinations: keep it passing when touching `volume::slice`.
+* `--force` on a volume removes that volume's old slice files
+  (`ctimage::is_slice_file`) before writing, and only after the new series
+  was read and sliced successfully.
 
 ### Installer
 

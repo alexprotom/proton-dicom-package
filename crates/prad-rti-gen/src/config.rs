@@ -32,12 +32,77 @@ impl Unit {
     }
 }
 
+/// One of the three axes of the reconstruction grid.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Axis {
+    X,
+    Y,
+    Z,
+}
+
+impl Axis {
+    pub fn index(self) -> usize {
+        self as usize
+    }
+    pub fn name(self) -> &'static str {
+        ["X", "Y", "Z"][self.index()]
+    }
+}
+
+/// A direction in the patient: Left, Right, Anterior, Posterior, Superior
+/// (head), Inferior (feet).
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+pub enum Direction {
+    L,
+    R,
+    A,
+    P,
+    S,
+    I,
+}
+
+impl Direction {
+    /// Unit vector in the DICOM patient coordinate system, whose axes
+    /// point to the patient's left, posterior and head.
+    pub fn vector(self) -> [f64; 3] {
+        match self {
+            Direction::L => [1.0, 0.0, 0.0],
+            Direction::R => [-1.0, 0.0, 0.0],
+            Direction::P => [0.0, 1.0, 0.0],
+            Direction::A => [0.0, -1.0, 0.0],
+            Direction::S => [0.0, 0.0, 1.0],
+            Direction::I => [0.0, 0.0, -1.0],
+        }
+    }
+    /// The patient axis this direction lies on: 0 left-right, 1
+    /// anterior-posterior, 2 head-feet.
+    pub fn patient_axis(self) -> usize {
+        match self {
+            Direction::L | Direction::R => 0,
+            Direction::A | Direction::P => 1,
+            Direction::S | Direction::I => 2,
+        }
+    }
+}
+
+/// What a stored volume value means.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Scale {
+    /// The relative stopping power itself (water = 1).
+    Rsp,
+    /// 1000 x (RSP - 1): water 0, vacuum -1000, like Hounsfield units.
+    Hu,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub input: InputCfg,
     pub image: ImageCfg,
     pub geometry: GeometryCfg,
+    pub volume: VolumeCfg,
     pub patient: PatientCfg,
     pub study: StudyCfg,
 }
@@ -82,6 +147,33 @@ pub struct GeometryCfg {
     pub patient_support_angle_deg: f64,
     pub x_ray_image_receptor_angle_deg: f64,
     pub x_ray_image_receptor_translation_mm: Vec<f64>,
+}
+
+/// Conversion of a reconstructed volume (ROOT ntuple) into a CT series.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VolumeCfg {
+    pub ntuple: String,
+    pub iteration_column: String,
+    pub x_column: String,
+    pub y_column: String,
+    pub z_column: String,
+    pub value_column: String,
+    pub edge_column: String,
+    pub length_unit: Unit,
+    /// -1: the last iteration in the file.
+    pub iteration: i64,
+    pub slice_axis: Axis,
+    pub patient_axes: [Direction; 3],
+    /// 0: the voxel size.
+    pub slice_thickness_mm: f64,
+    pub output: Scale,
+    pub rescale_slope: f64,
+    pub rescale_type: String,
+    pub window: Vec<f64>,
+    pub patient_position: String,
+    pub series_number: i32,
+    pub series_description: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -228,6 +320,7 @@ impl Config {
                 "geometry.x_ray_image_receptor_translation_mm must be [] or [x, y, z]".into(),
             );
         }
+        self.volume.validate()?;
         for (name, uid) in [
             ("study.study_instance_uid", &self.study.study_instance_uid),
             ("study.series_instance_uid", &self.study.series_instance_uid),
@@ -241,6 +334,61 @@ impl Config {
             }
         }
         Ok(())
+    }
+}
+
+impl VolumeCfg {
+    fn validate(&self) -> Result<(), String> {
+        for (name, value) in [
+            ("volume.ntuple", &self.ntuple),
+            ("volume.iteration_column", &self.iteration_column),
+            ("volume.x_column", &self.x_column),
+            ("volume.y_column", &self.y_column),
+            ("volume.z_column", &self.z_column),
+            ("volume.value_column", &self.value_column),
+            ("volume.edge_column", &self.edge_column),
+        ] {
+            if value.is_empty() {
+                return Err(format!("{name} must not be empty"));
+            }
+        }
+        if self.iteration < -1 {
+            return Err("volume.iteration must be an iteration number, or -1 for the last".into());
+        }
+        check_slice_thickness(self.slice_thickness_mm)
+            .map_err(|e| format!("volume.slice_thickness_mm {e}"))?;
+        if !self.rescale_slope.is_finite() || self.rescale_slope <= 0.0 {
+            return Err("volume.rescale_slope must be > 0".into());
+        }
+        if self.window.iter().any(|v| !v.is_finite()) {
+            return Err("volume.window must be finite (no nan or inf)".into());
+        }
+        if !matches!(self.window.len(), 0 | 2) {
+            return Err("volume.window must be [] or [centre, width]".into());
+        }
+        // Three directions along three different patient axes: anything
+        // else (two axes both pointing left-right, say) is not a grid.
+        let mut seen = [false; 3];
+        for d in self.patient_axes {
+            seen[d.patient_axis()] = true;
+        }
+        if seen != [true; 3] {
+            return Err(
+                "volume.patient_axes needs one of L/R, one of A/P and one of S/I, \
+                 e.g. [\"L\", \"S\", \"P\"]"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// A slice thickness is 0 (the voxel size) or a positive, finite length.
+pub fn check_slice_thickness(mm: f64) -> Result<(), String> {
+    if mm.is_finite() && mm >= 0.0 {
+        Ok(())
+    } else {
+        Err("must be a length in mm, or 0 for the voxel size".into())
     }
 }
 
@@ -264,6 +412,12 @@ mod tests {
         cfg.validate().unwrap();
         assert_eq!(cfg.input.wepl_unit, Unit::Cm);
         assert_eq!(cfg.image.output_unit, Unit::Mm);
+        assert_eq!(cfg.volume.slice_axis, Axis::Y);
+        assert_eq!(
+            cfg.volume.patient_axes,
+            [Direction::L, Direction::S, Direction::P]
+        );
+        assert_eq!(cfg.volume.output, Scale::Rsp);
     }
 
     #[test]
@@ -323,6 +477,69 @@ mod tests {
             let err = Config::load(&p).unwrap_err();
             assert!(err.contains(key), "{file}: {err}");
         }
+    }
+
+    #[test]
+    fn the_volume_section_is_validated() {
+        let dir = std::env::temp_dir().join(format!("prad-rti-gen-cfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text, expected) in [
+            (
+                "thickness.toml",
+                "[volume]\nslice_thickness_mm = -1.0\n",
+                "volume.slice_thickness_mm",
+            ),
+            (
+                "thickness-nan.toml",
+                "[volume]\nslice_thickness_mm = nan\n",
+                "volume.slice_thickness_mm",
+            ),
+            (
+                "vslope.toml",
+                "[volume]\nrescale_slope = 0.0\n",
+                "volume.rescale_slope",
+            ),
+            (
+                "axes.toml",
+                "[volume]\npatient_axes = [\"L\", \"R\", \"S\"]\n",
+                "volume.patient_axes",
+            ),
+            (
+                "axis-name.toml",
+                "[volume]\npatient_axes = [\"L\", \"S\", \"Q\"]\n",
+                "unknown variant",
+            ),
+            (
+                "slice-axis.toml",
+                "[volume]\nslice_axis = \"w\"\n",
+                "unknown variant",
+            ),
+            (
+                "iteration.toml",
+                "[volume]\niteration = -2\n",
+                "volume.iteration",
+            ),
+            (
+                "column.toml",
+                "[volume]\nvalue_column = \"\"\n",
+                "volume.value_column",
+            ),
+        ] {
+            let p = dir.join(file);
+            std::fs::write(&p, text).unwrap();
+            let err = Config::load(&p).unwrap_err();
+            assert!(err.contains(expected), "{file}: {err}");
+        }
+        let p = dir.join("volume-ok.toml");
+        std::fs::write(
+            &p,
+            "[volume]\nslice_axis = \"z\"\npatient_axes = [\"R\", \"A\", \"S\"]\noutput = \"hu\"\n",
+        )
+        .unwrap();
+        let cfg = Config::load(&p).unwrap();
+        assert_eq!(cfg.volume.slice_axis, Axis::Z);
+        assert_eq!(cfg.volume.output, Scale::Hu);
+        assert_eq!(cfg.volume.patient_axes[0], Direction::R);
     }
 
     #[test]
