@@ -25,7 +25,8 @@ wepl_unit = "cm"
 y_axis_up    = true
 x_axis_right = true
 
-# WEPL assigned to grid positions that are absent from the file or are NaN
+# WEPL assigned to grid positions that are absent from the file or are NaN.
+# Must be a finite number: a 16-bit DICOM pixel cannot hold NaN or infinity.
 missing_value = 0.0
 
 [image]

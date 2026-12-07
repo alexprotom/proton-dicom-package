@@ -71,7 +71,8 @@ UNINSTALL OPTIONS:
     --from <PATH>         installation folder (default: the setup program's own)
 
 GENERAL:
-    --silent              no window and no questions
+    --silent              no window and no questions; text goes to the console
+                          it was started from, if there is one
     --passive             a progress window only: no questions, closes itself
     --console             text interface instead of the wizard
     -h, --help            show this help
@@ -107,6 +108,8 @@ fn parse_args() -> Result<Args> {
     parse_from(std::env::args().skip(1))
 }
 
+/// The spellings of "no window and no questions".
+const SILENT_FLAGS: [&str; 3] = ["--silent", "/S", "/silent"];
 /// Install options that take a value.
 const VALUE_FLAGS: [&str; 1] = ["--dir"];
 /// Install options that stand alone.
@@ -137,7 +140,7 @@ fn parse_from(args: impl Iterator<Item = String>) -> Result<Args> {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-h" | "--help" | "/?" => a.help = true,
-            "--silent" | "/S" | "/silent" => a.silent = true,
+            flag if SILENT_FLAGS.contains(&flag) => a.silent = true,
             "--passive" => a.passive = true,
             "--console" => a.console = true,
             "--elevated" => a.elevated = true,
@@ -209,7 +212,7 @@ fn explicit_target(flags: &[String]) -> (Option<Scope>, Option<PathBuf>) {
 
 /// Re-serialise the chosen options for the elevated re-launch.
 pub fn args_for_relaunch(o: &Options) -> String {
-    let mut s = format!("--elevated --dir \"{}\"", o.dir.display());
+    let mut s = format!("--elevated --dir {}", quote_arg(&o.dir.to_string_lossy()));
     s.push_str(match o.scope {
         Scope::AllUsers => " --all-users",
         Scope::CurrentUser => " --just-me",
@@ -247,19 +250,24 @@ fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
-            win::attach_console();
+            // The command line could not be read, but a caller that asked
+            // for silence still must not get a console window for it.
+            let quiet = std::env::args().any(|a| SILENT_FLAGS.contains(&a.as_str()));
+            win::attach_console(!quiet);
             eprintln!("{e:#}");
             return ExitCode::FAILURE;
         }
     };
     if args.help {
-        win::attach_console();
+        win::attach_console(true);
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
     let text_mode = args.silent || args.console;
     if text_mode {
-        win::attach_console();
+        // `--silent` writes to the console it was started from, if there is
+        // one, and never opens a window of its own.
+        win::attach_console(!args.silent);
     }
     let result = if args.uninstall {
         do_uninstall(&args).map(|()| EXIT_OK)
@@ -336,7 +344,7 @@ fn do_install(args: &Args) -> Result<u8> {
         Ok(code) => Ok(code),
         Err(gui_err) => {
             // No window? Carry on in the terminal rather than failing outright.
-            win::attach_console();
+            win::attach_console(true);
             eprintln!("{gui_err:#}\nFalling back to the text interface.\n");
             let payload = Payload::locate()?;
             console::run_install(payload, opts, args.passive, args.allow_downgrade)
@@ -351,7 +359,7 @@ fn do_update(args: &Args) -> Result<u8> {
     match ui::run_update() {
         Ok(code) => Ok(code),
         Err(gui_err) => {
-            win::attach_console();
+            win::attach_console(true);
             eprintln!("{gui_err:#}\nFalling back to the text interface.\n");
             console::run_update(false)
         }
@@ -363,9 +371,15 @@ fn do_uninstall(args: &Args) -> Result<()> {
     // A machine-wide installation lives in Program Files and owns HKLM keys;
     // Apps & features starts the uninstaller unelevated, so ask for rights.
     if target.manifest.machine_wide && !win::is_elevated() {
-        let mut relaunch = format!("--uninstall --from \"{}\"", target.dir.display());
+        let mut relaunch = format!(
+            "--uninstall --from {}",
+            quote_arg(&target.dir.to_string_lossy())
+        );
         if args.silent {
             relaunch.push_str(" --silent");
+        }
+        if args.console {
+            relaunch.push_str(" --console");
         }
         win::relaunch_elevated(&relaunch)?;
         return Ok(());
@@ -395,7 +409,7 @@ fn do_uninstall(args: &Args) -> Result<()> {
     match ui::run_uninstall(target) {
         Ok(()) => Ok(()),
         Err(gui_err) => {
-            win::attach_console();
+            win::attach_console(true);
             eprintln!("{gui_err:#}\nFalling back to the text interface.\n");
             let target = uninstall::discover(args.from.clone())?;
             console::run_uninstall(target, false)
@@ -407,27 +421,80 @@ fn do_uninstall(args: &Args) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn parse(line: &str) -> Args {
-        // Good enough for the strings `args_for_relaunch` produces: the only
-        // quoted values are the two paths.
+    /// Split a command line the way the C runtime (and `std::env::args`)
+    /// does: a run of backslashes is literal unless a quote follows it, in
+    /// which case every pair is one backslash and an odd one escapes the
+    /// quote.
+    fn split_command_line(line: &str) -> Vec<String> {
         let mut words: Vec<String> = Vec::new();
         let mut cur = String::new();
+        let mut started = false;
         let mut quoted = false;
-        for c in line.chars() {
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
             match c {
-                '"' => quoted = !quoted,
-                ' ' if !quoted => {
-                    if !cur.is_empty() {
-                        words.push(std::mem::take(&mut cur));
+                '\\' => {
+                    let mut n = 1;
+                    while chars.peek() == Some(&'\\') {
+                        chars.next();
+                        n += 1;
+                    }
+                    started = true;
+                    if chars.peek() == Some(&'"') {
+                        cur.extend(std::iter::repeat_n('\\', n / 2));
+                        if n % 2 == 1 {
+                            chars.next();
+                            cur.push('"');
+                        }
+                    } else {
+                        cur.extend(std::iter::repeat_n('\\', n));
                     }
                 }
-                _ => cur.push(c),
+                '"' => {
+                    quoted = !quoted;
+                    started = true;
+                }
+                ' ' if !quoted => {
+                    if started {
+                        words.push(std::mem::take(&mut cur));
+                        started = false;
+                    }
+                }
+                _ => {
+                    cur.push(c);
+                    started = true;
+                }
             }
         }
-        if !cur.is_empty() {
+        if started {
             words.push(cur);
         }
-        parse_from(words.into_iter()).expect("the installer must be able to read its own output")
+        words
+    }
+
+    fn parse(line: &str) -> Args {
+        parse_from(split_command_line(line).into_iter())
+            .expect("the installer must be able to read its own output")
+    }
+
+    /// A folder typed with a trailing backslash, or a drive root: quoted
+    /// naively, the backslash escapes the closing quote and the folder
+    /// swallows every flag after it.
+    #[test]
+    fn a_folder_ending_in_a_backslash_survives_the_relaunch() {
+        for dir in [r"D:\Apps\", r"D:\", r"D:\Apps\Proton DICOM Package\\"] {
+            let before = Options {
+                dir: PathBuf::from(dir),
+                scope: Scope::AllUsers,
+                desktop_shortcut: true,
+                add_to_path: false,
+                ..Options::default()
+            };
+            let after = parse(&args_for_relaunch(&before)).opts.unwrap();
+            assert_eq!(after.dir, before.dir, "{dir}");
+            assert_eq!(after.scope, Scope::AllUsers, "{dir}");
+            assert!(after.desktop_shortcut && !after.add_to_path, "{dir}");
+        }
     }
 
     /// The user answers every page in the first window; a machine-wide

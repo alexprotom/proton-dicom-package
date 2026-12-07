@@ -114,6 +114,9 @@ pub struct SetupApp {
     done_at: Option<Instant>,
     /// Set once the user asks to close after a finished run.
     quit: bool,
+    /// The user closed the window while the worker was running; it closes
+    /// as soon as the worker has finished.
+    close_when_done: bool,
 }
 
 /// Show the install wizard. Returns `Err` when no window could be created
@@ -184,7 +187,7 @@ pub fn run_update() -> Result<u8> {
 /// Show the uninstall confirmation window.
 pub fn run_uninstall(target: Target) -> Result<()> {
     let opts = Options {
-        dir: target.manifest.install_dir.clone(),
+        dir: target.dir.clone(),
         ..Default::default()
     };
     let version = target.manifest.version.clone();
@@ -354,6 +357,7 @@ impl SetupApp {
             passive: false,
             done_at: None,
             quit: false,
+            close_when_done: false,
         }
     }
 
@@ -488,6 +492,17 @@ impl eframe::App for SetupApp {
             self.begin(&ctx);
         }
         if self.screen == Screen::Working {
+            // Closing the window would end the process and with it the
+            // worker thread, wherever it happens to be - between two files,
+            // or with the registry half written. So the window stays until
+            // the worker has finished: an installation or download is asked
+            // to stop (and cleans up after itself), an uninstall runs to its
+            // end.
+            if ctx.input(|i| i.viewport().close_requested()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.cancel.store(true, Ordering::Relaxed);
+                self.close_when_done = true;
+            }
             let done = self.outcome.lock().unwrap().take();
             if let Some(res) = done {
                 match res {
@@ -501,8 +516,9 @@ impl eframe::App for SetupApp {
                     }
                 }
                 let fetched = matches!(self.work, Some(Work::Fetch { .. }));
-                if fetched && self.error.is_none() {
-                    // The downloaded setup has its own window now.
+                if (fetched && self.error.is_none()) || self.close_when_done {
+                    // The downloaded setup has its own window now - or the
+                    // user asked to close while the work was under way.
                     self.quit = true;
                 } else {
                     self.screen = Screen::Done;
@@ -946,6 +962,9 @@ impl SetupApp {
         if cancellable && ui.button("Cancel").clicked() {
             self.cancel.store(true, Ordering::Relaxed);
         }
+        if self.close_when_done {
+            ui.label(RichText::new("Finishing the current step, then closing.").weak());
+        }
     }
 
     fn done(&mut self, ui: &mut egui::Ui) {
@@ -1021,7 +1040,7 @@ impl SetupApp {
         };
         ui.label(format!(
             "This removes {APP_NAME} from {}.",
-            target.manifest.install_dir.display()
+            target.dir.display()
         ));
         ui.label(
             RichText::new(

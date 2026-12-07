@@ -64,10 +64,24 @@ publisher" warning on first run.
   payload, which uninstalls (`--uninstall`) and fetches the newest release
   (`--update`, the *Update Proton DICOM Package* Start-menu entry).
 
+An installation for all users puts its shortcuts where every account finds
+them (the common Start menu, the public desktop); a per-user one uses the
+user's own folders.
+
 Everything created is recorded in `install-manifest.txt`, and the uninstaller
 removes exactly what is listed there - nothing else in the folder (your
 `prad-rti-gen.toml`, for example), and the `PATH` entry only if the installer
-added it.
+added it. The manifest says *what* was installed, not *where*: the
+uninstaller works in the folder the manifest lies in, skips any entry that
+would lead out of it, and only deletes shortcuts that carry the setup's own
+names - the file is plain text, and the uninstaller may run elevated.
+
+An installation that is interrupted stays removable. A first installation
+that is cancelled (or cannot write a file) takes back what it had copied; an
+update keeps the previous manifest's shortcuts, `PATH` entry and folder menu
+on record until it has replaced them. Closing the window while it works does
+not cut it off: an installation or download is cancelled properly, an
+uninstall runs to its end, and then the window closes.
 
 ## Updating
 
@@ -83,7 +97,11 @@ than adding a second copy. Nothing has to be uninstalled first.
   an older one warns before it replaces a newer installation.
 * **Other installations are removed.** A copy in another folder, or in the
   other scope, is listed on the first page and removed before the new one is
-  written. Untick the box, or pass `--keep-others`, to leave it.
+  written. Untick the box, or pass `--keep-others`, to leave it. There is
+  one Apps & features entry per scope, so a copy kept in the *same* scope is
+  no longer listed there; remove it later with its own
+  `pdp-setup.exe --uninstall`, which leaves the newer installation's entry
+  and folder menu alone.
 * **Update from the installed program.** *Start ▸ Update Proton DICOM
   Package* (or `pdp-setup.exe --update` in the program folder) looks up the
   newest release on GitHub, downloads its installer, checks it against the

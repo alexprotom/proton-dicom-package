@@ -103,6 +103,15 @@ pub fn write_rt_image(
     // ---- pixel values -------------------------------------------------------
     let factor = cfg.input.wepl_unit.to_mm() / ic.output_unit.to_mm();
     let values: Vec<f64> = img.data.iter().map(|v| v * factor).collect();
+    // A 16-bit pixel has no NaN and no infinity: the conversion below would
+    // quietly store either as the largest pixel value, i.e. as the thickest
+    // object in the image. The reader and the config check already keep
+    // them out; this is the last place to notice if something slipped by.
+    if let Some(bad) = values.iter().find(|v| !v.is_finite()) {
+        return Err(format!(
+            "a WEPL value is not a finite number ({bad}) and cannot be stored as a pixel"
+        ));
+    }
     let min = values.iter().copied().fold(f64::INFINITY, f64::min);
     let max = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
 
