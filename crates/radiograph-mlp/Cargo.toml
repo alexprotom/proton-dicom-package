@@ -1,6 +1,6 @@
 [package]
 name = "radiograph-mlp"
-description = "Reconstruct a proton radiograph from a list of measured particles (ROOT ntuple of WEPLator) with most-likely-path positions, as a DICOM RT Image and a PNG picture"
+description = "Reconstruct proton radiographs - one per file, or one per angle of a turning object - from lists of measured particles (ROOT ntuples of WEPLator) with most-likely-path positions, as DICOM RT Images and PNG pictures"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,6 +14,8 @@ clap.workspace = true
 miniz_oxide.workspace = true
 pdp-core.workspace = true
 serde.workspace = true
+# The values of a configuration file, before they are checked.
+toml.workspace = true
 
 [dev-dependencies]
 dicom-core.workspace = true

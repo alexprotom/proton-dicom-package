@@ -17,12 +17,13 @@ description: |
     power) into DICOM CT Image series with a chosen slice thickness.
     Configured by a TOML file (units, pixel spacing, SAD/SID, angles,
     orientation, patient/study).
-  * radiograph-mlp - reconstructs a proton radiograph from the list of
+  * radiograph-mlp - reconstructs proton radiographs from the list of
     measured particles that WEPLator writes (a ROOT ntuple): every particle
     is placed where its most likely path crosses the image plane, after the
-    statistical and energy-layer cuts of the ROOT macro Radiograph_MLP.C.
-    Writes a DICOM RT Image and, on request, a PNG picture. Uses every
-    processor.
+    statistical and energy-layer cuts of the ROOT macros Radiograph_MLP.C
+    and RotatingMovie.C. One radiograph per file, or one per angle of a
+    turning object. Writes DICOM RT Images and, on request, PNG pictures.
+    Multithreaded; configured in Markdown.
 
   The commands are proton-dicom-package.<tool>, for example
   `proton-dicom-package.prad-rti-gen --help`. A short name is one alias away:

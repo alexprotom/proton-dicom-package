@@ -9,12 +9,14 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-/// Number of threads to use: `asked`, or one per processor when it is 0.
+/// Number of threads to use: `asked`, or when it is 0 all processors but
+/// two - the computer stays usable while a long scan is reconstructed.
 pub fn thread_count(asked: usize) -> usize {
     if asked > 0 {
         return asked;
     }
-    std::thread::available_parallelism().map_or(1, |n| n.get())
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    processors.saturating_sub(2).max(1)
 }
 
 /// Run `work(state, job)` for every job in `0..jobs` on up to `threads`
@@ -133,8 +135,9 @@ mod tests {
     }
 
     #[test]
-    fn zero_threads_means_all_processors() {
-        assert!(thread_count(0) >= 1);
+    fn zero_threads_means_all_processors_but_two() {
+        let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+        assert_eq!(thread_count(0), processors.saturating_sub(2).max(1));
         assert_eq!(thread_count(3), 3);
     }
 }

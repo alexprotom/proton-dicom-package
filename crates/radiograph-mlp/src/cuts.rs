@@ -289,12 +289,13 @@ struct Layer {
     particles: Vec<u32>,
 }
 
-/// Sort the particles by beam energy. Energies that agree in their whole
-/// MeV are one energy (300 and 299.99997 MeV are the same beam).
-fn layers(ev: &Events) -> Result<Vec<Layer>, String> {
+/// Sort the particles `subset` by beam energy. Energies that agree in their
+/// whole MeV are one energy (300 and 299.99997 MeV are the same beam).
+fn layers(ev: &Events, subset: &[u32]) -> Result<Vec<Layer>, String> {
     let mut layers: Vec<Layer> = Vec::new();
     let mut by_key = std::collections::HashMap::new();
-    for (i, &e) in ev.energy.iter().enumerate() {
+    for &i in subset {
+        let e = ev.energy[i as usize];
         let key = (f64::from(e) + 0.001).floor() as i64;
         let l = *by_key.entry(key).or_insert_with(|| {
             layers.push(Layer {
@@ -304,7 +305,7 @@ fn layers(ev: &Events) -> Result<Vec<Layer>, String> {
             });
             layers.len() - 1
         });
-        layers[l].particles.push(i as u32);
+        layers[l].particles.push(i);
     }
     for l in &mut layers {
         // Every energy was looked up once already, when the particle was traced.
@@ -325,11 +326,12 @@ fn layers(ev: &Events) -> Result<Vec<Layer>, String> {
 /// range: there is nothing better for the thinnest parts.
 fn energy_layers(
     ev: &Events,
+    subset: &[u32],
     grid: &CutGrid,
     cuts: &CutsCfg,
     threads: usize,
 ) -> Result<(Vec<u32>, usize), String> {
-    let layers = layers(ev)?;
+    let layers = layers(ev, subset)?;
     let cells = grid.cells();
     if layers.len() as u64 * cells as u64 > MAX_LAYER_CELLS {
         return Err(format!(
@@ -402,21 +404,29 @@ fn energy_layers(
     Ok((selected, layers.len()))
 }
 
-/// The particles that make the image, and how many beam energies were told
-/// apart (0 when the energy layers are off).
-pub fn select(ev: &Events, cfg: &Config, threads: usize) -> Result<(Vec<u32>, usize), String> {
+/// Of the particles `subset` (one radiograph: all particles, or those of
+/// one projection), the ones that make the image, and how many beam
+/// energies were told apart (0 when the energy layers are off).
+pub fn select(
+    ev: &Events,
+    subset: &[u32],
+    cfg: &Config,
+    threads: usize,
+) -> Result<(Vec<u32>, usize), String> {
     let grid = CutGrid::new(cfg);
-    let everything = || (0..ev.len() as u32).collect::<Vec<u32>>();
     if cfg.cuts.energy_layers {
-        energy_layers(ev, &grid, &cfg.cuts, threads)
+        energy_layers(ev, subset, &grid, &cfg.cuts, threads)
     } else if cfg.cuts.sigma > 0.0 {
-        Ok((
-            statistical(ev, &grid, &everything(), cfg.cuts.sigma, threads),
-            0,
-        ))
+        Ok((statistical(ev, &grid, subset, cfg.cuts.sigma, threads), 0))
     } else {
-        Ok((everything(), 0))
+        Ok((subset.to_vec(), 0))
     }
+}
+
+/// All particles, for [`select`].
+#[cfg(test)]
+fn all(ev: &Events) -> Vec<u32> {
+    (0..ev.len() as u32).collect()
 }
 
 #[cfg(test)]
@@ -502,7 +512,7 @@ mod tests {
         let (kept, energies) = {
             let mut cfg = cfg.clone();
             cfg.cuts.energy_layers = false;
-            select(&ev, &cfg, 4).unwrap()
+            select(&ev, &all(&ev), &cfg, 4).unwrap()
         };
         assert_eq!(kept, (0..good).collect::<Vec<u32>>());
         assert_eq!(energies, 0);
@@ -518,7 +528,7 @@ mod tests {
         fill(&mut ev, 200.0, (-0.5, 0.5), 20.0, 100);
         push(&mut ev, 200.0, 0.5, 0.5, (0.0, 0.0), 20.0);
         push(&mut ev, 200.0, -0.5, 0.5, (0.0, 0.0), 20.0);
-        let (kept, _) = select(&ev, &cfg, 2).unwrap();
+        let (kept, _) = select(&ev, &all(&ev), &cfg, 2).unwrap();
         assert!(!kept.contains(&200));
         assert!(kept.contains(&201));
         assert_eq!(kept.len(), 201);
@@ -532,7 +542,7 @@ mod tests {
         for _ in 0..50 {
             push(&mut ev, 200.0, 0.5, 0.5, (0.02, -0.02), 10.0);
         }
-        let (kept, _) = select(&ev, &cfg, 1).unwrap();
+        let (kept, _) = select(&ev, &all(&ev), &cfg, 1).unwrap();
         assert_eq!(kept.len(), 50);
     }
 
@@ -544,7 +554,7 @@ mod tests {
         let mut ev = Events::default();
         fill(&mut ev, 200.0, (0.5, 0.5), 10.0, 20);
         push(&mut ev, 200.0, 0.5, 0.5, (30.0, 30.0), 55.0);
-        let (kept, _) = select(&ev, &cfg, 3).unwrap();
+        let (kept, _) = select(&ev, &all(&ev), &cfg, 3).unwrap();
         assert_eq!(kept.len(), 21);
     }
 
@@ -571,7 +581,7 @@ mod tests {
             let scatter = (next() - 0.5, next() * 0.6 - 0.3);
             push(&mut ev, energy, x, y, scatter, 8.0 + x.abs() + 2.0 * next());
         }
-        let one = select(&ev, &cfg, 1).unwrap();
+        let one = select(&ev, &all(&ev), &cfg, 1).unwrap();
         assert!(
             one.0.len() > 5_000 && one.0.len() < 40_000,
             "{}",
@@ -580,10 +590,51 @@ mod tests {
         assert_eq!(one.1, 3);
         for threads in [2, 5, 32] {
             assert_eq!(
-                select(&ev, &cfg, threads).unwrap(),
+                select(&ev, &all(&ev), &cfg, threads).unwrap(),
                 one,
                 "{threads} threads"
             );
+        }
+    }
+
+    #[test]
+    fn a_projection_is_cut_as_if_its_particles_were_alone() {
+        // Two projections in one list, interleaved: each must be judged by
+        // its own particles only - here the same cell holds WEPL 10 in one
+        // projection and 20 in the other.
+        let cfg = config();
+        let mut both = Events::default();
+        let (mut first, mut second) = (Events::default(), Events::default());
+        let (mut in_first, mut in_second) = (Vec::new(), Vec::new());
+        let mut state = 99u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 33) as f32) / (1u64 << 31) as f32
+        };
+        for k in 0..600 {
+            let (x, y) = (next() * 1.9 - 0.95, next() * 1.9 - 0.95);
+            let scatter = (next() * 0.2 - 0.1, next() * 0.2 - 0.1);
+            let outlier = k % 37 == 0;
+            let base = if k % 2 == 0 { 10.0 } else { 20.0 };
+            let wepl = base + next() - if outlier { 4.0 } else { 0.0 };
+            push(&mut both, 200.0, x, y, scatter, wepl);
+            let (alone, list) = if k % 2 == 0 {
+                (&mut first, &mut in_first)
+            } else {
+                (&mut second, &mut in_second)
+            };
+            list.push(both.len() as u32 - 1);
+            push(alone, 200.0, x, y, scatter, wepl);
+        }
+        for (alone, subset) in [(&first, &in_first), (&second, &in_second)] {
+            let (kept_alone, _) = select(alone, &all(alone), &cfg, 1).unwrap();
+            let (kept, _) = select(&both, subset, &cfg, 3).unwrap();
+            // The same particles, by their numbers in the two lists.
+            let back: Vec<u32> = kept_alone.iter().map(|&i| subset[i as usize]).collect();
+            assert_eq!(kept, back);
+            assert!(kept.len() < subset.len() && kept.len() > subset.len() / 2);
         }
     }
 
@@ -593,7 +644,7 @@ mod tests {
         for e in [300.0, 299.99997, 300.00003, 150.0, 300.0, 150.4, 151.2] {
             push(&mut ev, e, 0.0, 0.0, (0.0, 0.0), 1.0);
         }
-        let l = layers(&ev).unwrap();
+        let l = layers(&ev, &all(&ev)).unwrap();
         // In the order they first appear. 299.99997 is the 300 MeV beam as
         // a simulation writes it; 151.2 MeV is another beam than 150.
         assert_eq!(l.len(), 3);
@@ -619,7 +670,7 @@ mod tests {
         fill(&mut ev, 150.0, (0.5, -0.5), 5.0, 9); // fewer than min_events
         fill(&mut ev, 150.0, (-0.5, -0.5), 1.0, 40); // 14 cm left: more than the maximum,
         // but it is the lowest energy
-        let (kept, energies) = select(&ev, &cfg, 2).unwrap();
+        let (kept, energies) = select(&ev, &all(&ev), &cfg, 2).unwrap();
         assert_eq!(energies, 1);
         let cells: std::collections::BTreeSet<(bool, bool)> = kept
             .iter()
@@ -647,7 +698,7 @@ mod tests {
         fill(&mut ev, 150.0, (-0.5, 0.5), 15.5, 40);
         fill(&mut ev, 175.0, (-0.5, 0.5), 17.0, 40);
         fill(&mut ev, 200.0, (-0.5, 0.5), 17.0, 40);
-        let (kept, energies) = select(&ev, &cfg, 2).unwrap();
+        let (kept, energies) = select(&ev, &all(&ev), &cfg, 2).unwrap();
         assert_eq!(energies, 3);
         let used = |thin: bool| -> Vec<i32> {
             let mut e: Vec<i32> = kept
@@ -677,7 +728,7 @@ mod tests {
             for e in order {
                 fill(&mut ev, e, (0.5, 0.5), 1.0, 40); // 14.8 cm left even at 150 MeV
             }
-            let (kept, _) = select(&ev, &cfg, 1).unwrap();
+            let (kept, _) = select(&ev, &all(&ev), &cfg, 1).unwrap();
             assert!(!kept.is_empty(), "{order:?}");
             assert!(
                 kept.iter().all(|&i| ev.energy[i as usize] == 150.0),
