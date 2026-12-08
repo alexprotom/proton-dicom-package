@@ -1,0 +1,25 @@
+[package]
+name = "pct-recon"
+description = "Reconstruct a proton CT volume from the list of measured particles (ROOT ntuple of WEPLator) - Filter, most likely paths and the iterative least-squares solver of the ROOT macros - on the GPU or the CPU, and write it as DICOM CT series, one per iteration and step"
+version.workspace = true
+edition.workspace = true
+# wgpu, the GPU layer, needs 1.87.
+rust-version = "1.87"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+clap.workspace = true
+pdp-core.workspace = true
+pollster.workspace = true
+serde.workspace = true
+# The values of a configuration file, before they are checked.
+toml.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+dicom-core.workspace = true
+dicom-dictionary-std.workspace = true
+dicom-object.workspace = true

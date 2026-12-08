@@ -245,7 +245,8 @@ rotation axis at x = -0.4067 cm: mean over 201 rows, single rows -0.4644..-0.320
 
 It is meaningful for a full turn in even steps. Unlike the macro, a row
 without any WET is left out instead of counting as the left edge of the
-image.
+image. [pct-recon](pct-recon.md) takes it as `[angles] axis_x_cm` for the
+proton CT of the same scan.
 
 ## What is written
 

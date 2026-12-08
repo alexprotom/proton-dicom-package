@@ -5,76 +5,14 @@
 use pdp_core::config::{Format, finite};
 // The sections and types that mean the same in every tool of the package.
 pub use pdp_core::config::{PatientCfg, RtGeometryCfg as GeometryCfg, StudyCfg, Unit};
+// How a volume lies in the patient and how it is stored, shared with pct-recon.
+pub use pdp_core::ctimage::{Axis, Direction, Scale, check_slice_thickness};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 /// The commented default configuration (also written by `--init-config`).
 pub const DEFAULT_CONFIG: &str = include_str!("../prad-rti-gen.toml");
 pub const CONFIG_FILE_NAME: &str = "prad-rti-gen.toml";
-
-/// One of the three axes of the reconstruction grid.
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum Axis {
-    X,
-    Y,
-    Z,
-}
-
-impl Axis {
-    pub fn index(self) -> usize {
-        self as usize
-    }
-    pub fn name(self) -> &'static str {
-        ["X", "Y", "Z"][self.index()]
-    }
-}
-
-/// A direction in the patient: Left, Right, Anterior, Posterior, Superior
-/// (head), Inferior (feet).
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
-pub enum Direction {
-    L,
-    R,
-    A,
-    P,
-    S,
-    I,
-}
-
-impl Direction {
-    /// Unit vector in the DICOM patient coordinate system, whose axes
-    /// point to the patient's left, posterior and head.
-    pub fn vector(self) -> [f64; 3] {
-        match self {
-            Direction::L => [1.0, 0.0, 0.0],
-            Direction::R => [-1.0, 0.0, 0.0],
-            Direction::P => [0.0, 1.0, 0.0],
-            Direction::A => [0.0, -1.0, 0.0],
-            Direction::S => [0.0, 0.0, 1.0],
-            Direction::I => [0.0, 0.0, -1.0],
-        }
-    }
-    /// The patient axis this direction lies on: 0 left-right, 1
-    /// anterior-posterior, 2 head-feet.
-    pub fn patient_axis(self) -> usize {
-        match self {
-            Direction::L | Direction::R => 0,
-            Direction::A | Direction::P => 1,
-            Direction::S | Direction::I => 2,
-        }
-    }
-}
-
-/// What a stored volume value means.
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum Scale {
-    /// The relative stopping power itself (water = 1).
-    Rsp,
-    /// 1000 x (RSP - 1): water 0, vacuum -1000, like Hounsfield units.
-    Hu,
-}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -194,6 +132,14 @@ impl Config {
 }
 
 impl VolumeCfg {
+    /// How the grid lies in the patient and along which axis it is cut.
+    pub fn layout(&self) -> pdp_core::ctimage::Layout {
+        pdp_core::ctimage::Layout {
+            slice_axis: self.slice_axis,
+            patient_axes: self.patient_axes,
+        }
+    }
+
     fn validate(&self) -> Result<(), String> {
         for (name, value) in [
             ("volume.ntuple", &self.ntuple),
@@ -220,29 +166,9 @@ impl VolumeCfg {
         if !matches!(self.window.len(), 0 | 2) {
             return Err("volume.window must be [] or [centre, width]".into());
         }
-        // Three directions along three different patient axes: anything
-        // else (two axes both pointing left-right, say) is not a grid.
-        let mut seen = [false; 3];
-        for d in self.patient_axes {
-            seen[d.patient_axis()] = true;
-        }
-        if seen != [true; 3] {
-            return Err(
-                "volume.patient_axes needs one of L/R, one of A/P and one of S/I, \
-                 e.g. [\"L\", \"S\", \"P\"]"
-                    .into(),
-            );
-        }
+        pdp_core::ctimage::check_patient_axes(&self.patient_axes)
+            .map_err(|e| format!("volume.patient_axes {e}"))?;
         Ok(())
-    }
-}
-
-/// A slice thickness is 0 (the voxel size) or a positive, finite length.
-pub fn check_slice_thickness(mm: f64) -> Result<(), String> {
-    if mm.is_finite() && mm >= 0.0 {
-        Ok(())
-    } else {
-        Err("must be a length in mm, or 0 for the voxel size".into())
     }
 }
 
