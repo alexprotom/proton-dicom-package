@@ -6,7 +6,7 @@ written in Rust. For research and QA - **not a medical device**.
 | tool | does |
 |---|---|
 | [`prad-rti-gen`](docs/prad-rti-gen.md) | converts proton radiography WEPL maps (ROOT `TTree::Scan` text output) into DICOM RT Image files, and reconstructed proton CT volumes (ROOT ntuples with the RSP) into DICOM CT Image series with a chosen slice thickness |
-| [`radiograph-mlp`](docs/radiograph-mlp.md) | reconstructs a proton radiograph from the list of measured particles (ROOT ntuple of WEPLator) - every particle placed where its most likely path crosses the image plane, as the ROOT macro `Radiograph_MLP.C` does - and writes it as a DICOM RT Image and, on request, a PNG picture; multithreaded |
+| [`radiograph-mlp`](docs/radiograph-mlp.md) | reconstructs proton radiographs from the list of measured particles (ROOT ntuple of WEPLator) - every particle placed where its most likely path crosses the image plane, as the ROOT macros `Radiograph_MLP.C` and `RotatingMovie.C` do: one radiograph per file, or one per angle of a turning object with an estimate of the rotation axis - and writes them as DICOM RT Images and, on request, PNG pictures; multithreaded, configured in Markdown |
 
 More tools for proton radiographs and CT will join them; they share one
 version, one installer and one snap.
@@ -51,7 +51,8 @@ cd D:\data\cylindrical-phantom
 prad-rti-gen --init-config                 # writes prad-rti-gen.toml; edit pixel size, SAD/SID, …
 prad-rti-gen RG_Output_*.txt -o dicom      # one RT Image per projection, one series
 prad-rti-gen RSP_7.root -o dicom --slice-thickness 3   # proton CT volume -> CT series in 3 mm slices
-radiograph-mlp WEPLator.root --geometry Geometry.txt --png -o dicom   # particles -> radiograph (RT Image + picture)
+radiograph-mlp WEPLator.root --geometry Geometry.md --png -o dicom    # particles -> radiograph (RT Image + picture)
+radiograph-mlp scan.root --angle-step 10 --deg-per-time 10 -o dicom    # a turning object -> one radiograph per 10 degrees
 ```
 
 ## Repository

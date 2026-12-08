@@ -497,7 +497,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "pdp-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "dicom-core",
@@ -517,7 +517,7 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 
 [[package]]
 name = "prad-rti-gen"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "dicom-core",
@@ -553,7 +553,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "radiograph-mlp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "dicom-core",
@@ -562,6 +562,7 @@ dependencies = [
  "miniz_oxide",
  "pdp-core",
  "serde",
+ "toml",
 ]
 
 [[package]]

@@ -135,27 +135,38 @@ installation. CI runs it on a throw-away runner.
 
 ### radiograph-mlp
 
-* A port of the ROOT macro `Radiograph_MLP.C` and its helpers, for
-  `hull = 0` and `FP = 0`: particles of a WEPLator ntuple -> most likely
-  path at the image plane -> statistical cuts and energy layers -> mean
-  WEPL per pixel -> RT Image (`pdp-core`), PNG (`png.rs`, `font.rs`) and
-  scan text.
-* `tests/data/RG_Output_macro.txt` is the output of the original macro for
-  the fixture, and `the_radiograph_is_the_one_of_the_macro` compares with
-  it. A change to `physics.rs` or `cuts.rs` that makes this test fail has
-  changed the image: it needs a reason that is in
-  `docs/radiograph-mlp.md` under "Compared with the macro", and a new
-  reference from the macro when the fixture changes - never a reference
-  regenerated with the tool itself.
-* The image must not depend on the number of threads, not in the last
+* A port of the ROOT macros `Radiograph_MLP.C` and `RotatingMovie.C` and
+  their helpers, for `hull = 0` and `FP = 0`: particles of a WEPLator
+  ntuple -> most likely path at the image plane -> (projections: sorted
+  into angle bins, `events::Events::by_bin`) -> statistical cuts and energy
+  layers per radiograph -> mean WEPL per pixel -> RT Image (`pdp-core`),
+  PNG (`png.rs`, `font.rs`) and scan text; with projections also the
+  rotation-axis estimate (`image::rotation_axis`).
+* `tests/data/RG_Output_macro.txt` and `tests/data/rotating-movie/` are the
+  output of the original macros for the two fixtures, and
+  `the_radiograph_is_the_one_of_the_macro` /
+  `the_projections_are_those_of_the_macro` compare with them. A change to
+  `physics.rs` or `cuts.rs` that makes one fail has changed the image: it
+  needs a reason that is in `docs/radiograph-mlp.md` under "Compared with
+  the macros", and a new reference from the macro when a fixture changes -
+  never a reference regenerated with the tool itself. The macros run in
+  ROOT in WSL (the Windows ROOT cannot compile them).
+* The images must not depend on the number of threads, not in the last
   bit: work is split into numbered jobs (`parallel.rs`) whose results come
   back in order, sums run over particles in file order, and the dither
-  comes from seed, file and entry number.
-* `radiograph-mlp.toml` is the compiled-in default configuration *and* the
-  `--init-config` template: a new key goes into the template, the struct in
-  `config.rs` (`deny_unknown_fields`), `Config::validate`, the table in
+  comes from seed, file and entry number. A projection is cut by its own
+  particles only. Default threads: all processors but two.
+* `radiograph-mlp.md` - Markdown, values in `| key | value |` tables under
+  `## [section]` headings (`pdp_core::config::parse_markdown`) - is the
+  compiled-in default configuration *and* the `--init-config` template: a
+  new key goes into the template, the struct in `config.rs`
+  (`deny_unknown_fields`), `Config::validate`, the table in
   `docs/radiograph-mlp.md` and - if it is an option too - `Cli::apply`.
-  Options are laid over the file before the one validation.
+  Options are laid over the file (and its `tracker.geometry_file`) before
+  the one validation. TOML user files (0.3) are still read.
+* A scan can be hundreds of millions of particles: keep per-particle data
+  at its few numbers (`Events`, about 45 bytes at the peak) and free it
+  before the files are written.
 * Lengths are cm and energies MeV, as in the ntuple and the macros; mm
   only in the DICOM keys named `_mm`. Pixels follow the same rules as in
   `prad-rti-gen` (unsigned 16-bit, nothing non-finite).

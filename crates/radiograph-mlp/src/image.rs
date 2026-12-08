@@ -162,6 +162,77 @@ impl Radiograph {
     }
 }
 
+/// Where the rotation axis of a turning object is in the image, from the
+/// radiographs of its projections.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Axis {
+    /// x of the axis, cm: the mean over the rows.
+    pub x_cm: f64,
+    /// Smallest and largest x of a single row.
+    pub spread_cm: (f64, f64),
+    /// Rows that went into it.
+    pub rows: usize,
+}
+
+/// `RotatingMovie.C`'s estimate of the rotation axis: add the radiographs
+/// of all projections; in each row, the x that halves the summed WET
+/// (interpolated within the pixel) is where the axis is, since every part
+/// of the object goes round it; the estimate is the mean over the rows
+/// `rows` (from the bottom, inclusive; `None`: all).
+///
+/// Unlike the macro, a row without any WET is left out instead of counting
+/// as the left edge of the image. `None` when no row has WET.
+pub fn rotation_axis(projections: &[&Radiograph], rows: Option<(usize, usize)>) -> Option<Axis> {
+    let first = projections.first()?;
+    let (cols, n_rows) = (first.cols, first.rows);
+    let mut sum = vec![0.0f64; cols * n_rows];
+    for r in projections {
+        assert_eq!((r.cols, r.rows), (cols, n_rows), "projections of one grid");
+        for (s, (m, c)) in sum.iter_mut().zip(r.mean.iter().zip(&r.count)) {
+            if *c > 0 {
+                *s += m;
+            }
+        }
+    }
+    let x_low = -0.5 * cols as f64 * first.pixel_cm;
+    let (from, to) = rows.unwrap_or((0, n_rows.saturating_sub(1)));
+    let mut medians = Vec::new();
+    for iy in from..=to.min(n_rows.saturating_sub(1)) {
+        let row = &sum[iy * cols..(iy + 1) * cols];
+        let total: f64 = row.iter().sum();
+        if total <= 0.0 {
+            continue;
+        }
+        let mut cumulative = 0.0;
+        for (ix, w) in row.iter().enumerate() {
+            cumulative += w;
+            if cumulative >= 0.5 * total {
+                let within = if *w != 0.0 {
+                    (w - (cumulative - 0.5 * total)) / w
+                } else {
+                    0.0
+                };
+                medians.push(x_low + first.pixel_cm * (ix as f64 + within));
+                break;
+            }
+        }
+    }
+    if medians.is_empty() {
+        return None;
+    }
+    let mean = medians.iter().sum::<f64>() / medians.len() as f64;
+    let spread = medians
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), m| {
+            (lo.min(*m), hi.max(*m))
+        });
+    Some(Axis {
+        x_cm: mean,
+        spread_cm: spread,
+        rows: medians.len(),
+    })
+}
+
 /// A number as C's `%.8g` prints it, which is how ROOT scans a `Float_t`:
 /// eight significant digits, no trailing zeros, an exponent only where the
 /// plain form would be long.
@@ -303,6 +374,73 @@ mod tests {
         assert_eq!(lines[8], "*        5 *         2 *         1 *        21 *");
         assert_eq!(lines[9], lines[0]);
         assert!(lines.iter().all(|l| l.len() == 48));
+    }
+
+    /// `cols` x `rows` pixels of 1 cm; `fill(ix, iy)` is the WET, `None` empty.
+    fn grid_of(cols: usize, rows: usize, fill: impl Fn(usize, usize) -> Option<f64>) -> Radiograph {
+        let mut mean = Vec::new();
+        let mut count = Vec::new();
+        for iy in 0..rows {
+            for ix in 0..cols {
+                let v = fill(ix, iy);
+                mean.push(v.unwrap_or(0.0));
+                count.push(u32::from(v.is_some()));
+            }
+        }
+        Radiograph {
+            cols,
+            rows,
+            pixel_cm: 1.0,
+            mean,
+            count,
+        }
+    }
+
+    #[test]
+    fn the_rotation_axis_halves_the_sum_of_the_projections() {
+        // 10 columns from x = -5 to 5. A block seen from two sides: once
+        // at columns 2..4 (x -3..-1), once at 6..8 (x 1..3). Together they
+        // are symmetric about x = 0.
+        let a = grid_of(10, 3, |ix, _| (2..5).contains(&ix).then_some(4.0));
+        let b = grid_of(10, 3, |ix, _| (6..9).contains(&ix).then_some(4.0));
+        let axis = rotation_axis(&[&a, &b], None).unwrap();
+        assert!(axis.x_cm.abs() < 1e-12, "{axis:?}");
+        assert_eq!(axis.rows, 3);
+
+        // Within a pixel: one block alone, columns 2..4 with WET 4, 4, 8:
+        // half of 16 is reached 0 of the way into column 4 -> x = -1 + 0.
+        let c = grid_of(10, 1, |ix, _| match ix {
+            2 | 3 => Some(4.0),
+            4 => Some(8.0),
+            _ => None,
+        });
+        let axis = rotation_axis(&[&c], None).unwrap();
+        assert!((axis.x_cm - (-1.0)).abs() < 1e-12, "{axis:?}");
+        // ... and 1 / 4 of the way with 4, 4, 16 (half of 24 is 12).
+        let d = grid_of(10, 1, |ix, _| match ix {
+            2 | 3 => Some(4.0),
+            4 => Some(16.0),
+            _ => None,
+        });
+        assert!((rotation_axis(&[&d], None).unwrap().x_cm - (-0.75)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_axis_uses_the_chosen_rows_and_skips_empty_ones() {
+        // The block moves one column right per row: rows 0..3 have their
+        // axis at -2.5, -1.5, -0.5, 0.5; row 4 is empty.
+        let r = grid_of(10, 5, |ix, iy| (iy < 4 && ix == 2 + iy).then_some(1.0));
+        let all = rotation_axis(&[&r], None).unwrap();
+        assert_eq!(all.rows, 4);
+        assert!((all.x_cm - (-1.0)).abs() < 1e-12, "{all:?}");
+        assert_eq!(all.spread_cm, (-2.5, 0.5));
+        let some = rotation_axis(&[&r], Some((1, 2))).unwrap();
+        assert!(
+            (some.x_cm - (-1.0)).abs() < 1e-12 && some.rows == 2,
+            "{some:?}"
+        );
+        assert_eq!(rotation_axis(&[&r], Some((4, 4))), None);
+        assert_eq!(rotation_axis(&[], None), None);
     }
 
     #[test]

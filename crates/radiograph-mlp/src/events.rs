@@ -32,6 +32,9 @@ pub struct Events {
     pub x: Vec<f32>,
     pub y: Vec<f32>,
     pub wepl: Vec<f32>,
+    /// Angle bin of the particle ([`crate::config::ProjectionsCfg::bin_of`]);
+    /// 0 for all without projections.
+    pub bin: Vec<u16>,
 }
 
 impl Events {
@@ -46,6 +49,36 @@ impl Events {
         self.x.append(&mut other.x);
         self.y.append(&mut other.y);
         self.wepl.append(&mut other.wepl);
+        self.bin.append(&mut other.bin);
+    }
+
+    /// The particles of each angle bin that has any, in the order of the
+    /// file, bins in ascending order. `bins` is the number of bins.
+    pub fn by_bin(&self, bins: usize) -> Vec<(u16, Vec<u32>)> {
+        let mut count = vec![0usize; bins];
+        for &b in &self.bin {
+            count[b as usize] += 1;
+        }
+        let mut slot = vec![usize::MAX; bins];
+        let mut groups = Vec::new();
+        for (b, n) in count.iter().enumerate().filter(|(_, n)| **n > 0) {
+            slot[b] = groups.len();
+            groups.push((b as u16, Vec::with_capacity(*n)));
+        }
+        for (i, &b) in self.bin.iter().enumerate() {
+            groups[slot[b as usize]].1.push(i as u32);
+        }
+        groups
+    }
+
+    fn reserve(&mut self, n: usize) {
+        self.energy.reserve_exact(n);
+        self.scatter_x.reserve_exact(n);
+        self.scatter_y.reserve_exact(n);
+        self.x.reserve_exact(n);
+        self.y.reserve_exact(n);
+        self.wepl.reserve_exact(n);
+        self.bin.reserve_exact(n);
     }
 }
 
@@ -57,6 +90,8 @@ pub struct Counts {
     pub chi2: u64,
     /// Not one of the selected projections.
     pub time: u64,
+    /// At an angle no projection covers (a step that does not divide 360).
+    pub angle: u64,
     /// WEPL outside `cuts.wepl_range_cm`.
     pub wepl_range: u64,
     /// WEPL not below the range of the particle.
@@ -72,6 +107,7 @@ impl Counts {
         self.read += o.read;
         self.chi2 += o.chi2;
         self.time += o.time;
+        self.angle += o.angle;
         self.wepl_range += o.wepl_range;
         self.beyond_range += o.beyond_range;
         self.not_finite += o.not_finite;
@@ -102,7 +138,8 @@ impl Input {
 }
 
 /// The columns that are read, in the order [`trace_block`] takes them.
-/// The time column is last and only there when projections are selected.
+/// The time column is last and only there when projections are selected
+/// or made.
 fn column_names(cfg: &Config) -> Vec<&str> {
     let i = &cfg.input;
     let mut names = vec![
@@ -114,7 +151,7 @@ fn column_names(cfg: &Config) -> Vec<&str> {
         i.wepl_column.as_str(),
         i.chi2_column.as_str(),
     ];
-    if !cfg.reconstruction.time.is_empty() {
+    if !cfg.reconstruction.time.is_empty() || cfg.projections.enabled() {
         names.push(i.time_column.as_str());
     }
     names
@@ -183,13 +220,15 @@ impl Tracer<'_> {
                 n.chi2 += 1;
                 continue;
             }
-            if let Some(time) = time {
-                let t_k = f64::from(time[k]);
-                if !cfg.reconstruction.time.contains(&t_k) {
-                    n.time += 1;
-                    continue;
-                }
+            let t_k = time.map_or(0.0, |time| f64::from(time[k]));
+            if !cfg.reconstruction.time.is_empty() && !cfg.reconstruction.time.contains(&t_k) {
+                n.time += 1;
+                continue;
             }
+            let Some(bin) = cfg.projections.bin_of(t_k) else {
+                n.angle += 1;
+                continue;
+            };
             let w = f64::from(wepl[k]);
             if !w.is_finite() {
                 n.not_finite += 1;
@@ -258,6 +297,7 @@ impl Tracer<'_> {
             ev.x.push(x);
             ev.y.push(y);
             ev.wepl.push(wepl[k]);
+            ev.bin.push(bin);
         }
         Ok((ev, n))
     }
@@ -325,19 +365,23 @@ fn trace_in_blocks(
         },
     )?;
 
+    // The cuts refer to particles by 32-bit numbers.
+    let total: usize = results.iter().map(|(ev, _)| ev.len()).sum();
+    if total >= u32::MAX as usize {
+        return Err(format!(
+            "{total} particles in the image are more than this tool handles in one run \
+             (select projections with reconstruction.time, or use fewer files)"
+        ));
+    }
+    // A scan can hold hundreds of millions of particles: the blocks are
+    // moved into one list that has its final size from the start, and each
+    // is freed as soon as it is in.
     let mut events = Events::default();
+    events.reserve(total);
     let mut counts = Counts::default();
     for (mut ev, n) in results {
         events.append(&mut ev);
         counts.add(&n);
-    }
-    // The cuts refer to particles by 32-bit numbers.
-    if events.len() >= u32::MAX as usize {
-        return Err(format!(
-            "{} particles in the image are more than this tool handles in one image \
-             (select projections with reconstruction.time, or use fewer files)",
-            events.len()
-        ));
     }
     Ok((events, counts))
 }
@@ -434,12 +478,62 @@ mod tests {
                 read: 10,
                 chi2: 2,
                 time: 1,
+                angle: 0,
                 wepl_range: 1,
                 beyond_range: 1,
                 not_finite: 2,
                 outside: 1,
             }
         );
+    }
+
+    #[test]
+    fn every_particle_gets_the_angle_bin_of_its_time() {
+        // Steps of 7 degrees, the time is the angle: bins up to 357, the
+        // rest of the turn is in none.
+        let mut cfg = Config::default_config();
+        cfg.projections.step_deg = 7.0;
+        cfg.reconstruction.time = vec![];
+        let at = |t: f32| {
+            let mut row = CENTRE;
+            row[7] = t;
+            row
+        };
+        let rows = [
+            at(0.0),
+            at(6.9),
+            at(7.0),
+            at(358.0),
+            at(-7.0),
+            at(14.5),
+            at(0.0),
+        ];
+        let (ev, n) = tracer(&cfg)
+            .trace_block(0, 0, &columns(&rows, true))
+            .unwrap();
+        assert_eq!(ev.bin, [0, 0, 1, 50, 2, 0]);
+        assert_eq!(n.angle, 1);
+        assert_eq!(n.time, 0);
+
+        // Sorted by bin, in the order of the file within a bin.
+        let groups = ev.by_bin(cfg.projections.bins());
+        assert_eq!(
+            groups,
+            [
+                (0, vec![0, 1, 5]),
+                (1, vec![2]),
+                (2, vec![4]),
+                (50, vec![3])
+            ]
+        );
+
+        // Projections and a selection of times work together.
+        cfg.reconstruction.time = vec![7.0, 358.0];
+        let (ev, n) = tracer(&cfg)
+            .trace_block(0, 0, &columns(&rows, true))
+            .unwrap();
+        assert_eq!(ev.bin, [1]);
+        assert_eq!((n.time, n.angle), (5, 1));
     }
 
     #[test]

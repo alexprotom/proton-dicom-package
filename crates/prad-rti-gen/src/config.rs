@@ -2,7 +2,7 @@
 //! compiled in and serves as the built-in defaults; a user file only needs to
 //! contain the keys it wants to change.
 
-use pdp_core::config::finite;
+use pdp_core::config::{Format, finite};
 // The sections and types that mean the same in every tool of the package.
 pub use pdp_core::config::{PatientCfg, RtGeometryCfg as GeometryCfg, StudyCfg, Unit};
 use serde::Deserialize;
@@ -145,12 +145,12 @@ pub struct VolumeCfg {
 impl Config {
     /// Built-in defaults.
     pub fn default_config() -> Config {
-        pdp_core::config::built_in(DEFAULT_CONFIG)
+        pdp_core::config::built_in(DEFAULT_CONFIG, Format::Toml)
     }
 
     /// Load a config file and overlay it on the built-in defaults.
     pub fn load(path: &Path) -> Result<Config, String> {
-        let cfg: Config = pdp_core::config::load(DEFAULT_CONFIG, path)?;
+        let cfg: Config = pdp_core::config::load(DEFAULT_CONFIG, Format::Toml, path)?;
         cfg.validate()
             .map_err(|e| format!("config {}: {e}", path.display()))?;
         Ok(cfg)
@@ -158,7 +158,7 @@ impl Config {
 
     /// Find the config file to use when none is given on the command line.
     pub fn locate() -> Option<PathBuf> {
-        pdp_core::config::locate(CONFIG_FILE_NAME)
+        pdp_core::config::locate(&[CONFIG_FILE_NAME])
     }
 
     fn validate(&self) -> Result<(), String> {
