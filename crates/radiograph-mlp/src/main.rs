@@ -17,20 +17,18 @@
 //!   radiograph-mlp --init-config                   -> write the radiograph-mlp.md template
 
 mod config;
-mod cuts;
 mod events;
 mod font;
 mod image;
-mod parallel;
-mod physics;
 mod png;
-mod range_table;
 
 use clap::Parser;
 use config::{Config, DicomAngle};
 use events::{Counts, Input};
 use image::{Axis, Grid, Radiograph};
+use pdp_core::cuts;
 use pdp_core::dicom::{self, Identity, SeriesContext};
+use pdp_core::parallel;
 use pdp_core::rtimage::{self, RtImage};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -479,13 +477,15 @@ impl Run<'_> {
         } else {
             (1, self.threads)
         };
+        let cut_grid = cfg.cut_grid();
         let shots = parallel::run(
             n,
             outer,
             || (),
             |(), k| -> Result<Shot, String> {
                 let (bin, subset) = &groups[k];
-                let (selected, energies) = cuts::select(&events, subset, cfg, inner)?;
+                let (selected, energies) =
+                    cuts::select(&events.particles(), subset, &cut_grid, &cfg.cuts, inner)?;
                 let angle = p.enabled().then(|| (*bin, p.angle_of(*bin)));
                 Ok(Shot {
                     angle,
@@ -972,8 +972,11 @@ fn convert_geometry(source: &Path, out_dir: Option<&Path>, force: bool) -> Resul
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let text =
-        config::geometry_markdown(&tracker, &format!("`{name}` (converted by radiograph-mlp)"));
+    let text = config::geometry_markdown(
+        &tracker,
+        &format!("`{name}` (converted by radiograph-mlp)"),
+        "radiograph-mlp",
+    );
     std::fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("Wrote {} from {}", out.display(), source.display());
     Ok(out)

@@ -17,7 +17,7 @@ image.
 
 | path | what | notes |
 |---|---|---|
-| `crates/*` | the tools (`prad-rti-gen`, `radiograph-mlp`) and the library they share (`pdp-core`) | root workspace, edition 2024, Rust 1.85+, shared version in the root `Cargo.toml` |
+| `crates/*` | the tools (`prad-rti-gen`, `radiograph-mlp`, `pct-recon`) and the library they share (`pdp-core`) | root workspace, edition 2024, Rust 1.85+ (pct-recon 1.87+, for wgpu), shared version in the root `Cargo.toml` |
 | `installer/` | `pdp-setup` (Windows installer) and `pdp-pack` | **its own workspace**, edition 2021, builds for Windows only |
 | `snap/snapcraft.yaml` | snap recipe | every tool is listed here by hand (CI checks it) |
 | `docs/` | user documentation | shipped inside the installer and the tarball |
@@ -86,9 +86,15 @@ installation. CI runs it on a throw-away runner.
 * What more than one tool needs is here, once: `rootfile.rs` (ROOT ntuple
   reader), `inputs.rs` (files, folders, wildcards), `dicom.rs` (UIDs,
   `ds()`, the common modules, file meta), `rtimage.rs` (the RT Image
-  writer) and `config.rs` (`Unit`, `[patient]`, `[study]`, `[geometry]`,
-  overlaying a file on the compiled-in template). No `src/main.rs`: the
-  installer and the snap check skip it.
+  writer), `ctimage.rs` (a volume cut into slices and written as a CT
+  series), `config.rs` (`Unit`, `[patient]`, `[study]`, `[geometry]`,
+  overlaying a file on the compiled-in template), `tracker.rs` (`[input]`,
+  `[tracker]` with Geometry.md / Geometry.txt, `[beam]`, hit positions,
+  dither, the angle bins of a turning object), `physics.rs` (range table,
+  slab entry and exit, MLP at a plane and in steps), `cuts.rs` (statistical
+  cuts, energy layers, `[cuts]`) and `parallel.rs` (numbered jobs, results
+  in job order). radiograph-mlp and pct-recon read a scan with the same
+  code. No `src/main.rs`: the installer and the snap check skip it.
 * An RT Image is written by `pdp_core::rtimage::write_rt_image` whichever
   tool it comes from; a tool hands over values and resolved texts
   (`RtImage`) and says who it is with its `PRODUCT` (`dicom::Product`).
@@ -114,8 +120,8 @@ installation. CI runs it on a throw-away runner.
   checked arithmetic and bounded before anything is allocated.
 * Two paths, chosen by the extension: `*.txt` radiograph -> RT Image
   (`reader.rs`, `rtimage.rs`), `*.root` volume -> CT Image series
-  (`volume.rs`, `ctimage.rs`). The ROOT reader and what both writers share
-  are in `pdp-core`.
+  (`volume.rs` reads it, `ctimage.rs` describes it). The ROOT reader, the
+  slicing and both writers are in `pdp-core`.
 * The fixtures in `crates/<tool>/tests/data/*.root` are written by ROOT
   itself (`make-fixtures.C` there), not by test code, and are ordinary Git
   files, not LFS: CI needs them.
@@ -125,10 +131,11 @@ installation. CI runs it on a throw-away runner.
   for both output scales; only the Rescale tags differ. One slope for the
   whole series.
 * A slice is the overlap-weighted mean of the voxel layers in its
-  thickness (`volume::slabs`); the native thickness must stay an exact copy.
+  thickness (`pdp_core::ctimage::slabs`); the native thickness must stay an
+  exact copy.
 * Orientation comes only from `volume.patient_axes`. The geometry test in
-  `volume.rs` checks every pixel's patient position for all 144 axis
-  combinations: keep it passing when touching `volume::slice`.
+  `pdp-core/src/ctimage.rs` checks every pixel's patient position for all
+  144 axis combinations: keep it passing when touching `ctimage::slice`.
 * `--force` on a volume removes that volume's old slice files
   (`ctimage::is_slice_file`) before writing, and only after the new series
   was read and sliced successfully.
@@ -146,13 +153,14 @@ installation. CI runs it on a throw-away runner.
   output of the original macros for the two fixtures, and
   `the_radiograph_is_the_one_of_the_macro` /
   `the_projections_are_those_of_the_macro` compare with them. A change to
-  `physics.rs` or `cuts.rs` that makes one fail has changed the image: it
+  `pdp-core`'s `physics.rs` or `cuts.rs` that makes one fail has changed the
+  image (of pct-recon too): it
   needs a reason that is in `docs/radiograph-mlp.md` under "Compared with
   the macros", and a new reference from the macro when a fixture changes -
   never a reference regenerated with the tool itself. The macros run in
   ROOT in WSL (the Windows ROOT cannot compile them).
 * The images must not depend on the number of threads, not in the last
-  bit: work is split into numbered jobs (`parallel.rs`) whose results come
+  bit: work is split into numbered jobs (`pdp_core::parallel`) whose results come
   back in order, sums run over particles in file order, and the dither
   comes from seed, file and entry number. A projection is cut by its own
   particles only. Default threads: all processors but two.
@@ -176,6 +184,45 @@ installation. CI runs it on a throw-away runner.
 * A radiograph without a single particle is an error, not an empty file.
 * The PNG is for looking at (`png.fill_holes` fills single empty pixels
   there only); the RT Image and the scan text never get invented values.
+
+### pct-recon
+
+* A port of `Filter.C`, `Save_MLP_steps.C` and `DV_Sequence.C` /
+  `DV_Optimize.C` (with `VoxelChord.C`, `Read_MLP_steps.C` option 2,
+  `GetVoxels.C`), for `hull = 0`, `FP = 0`, `start = 0`, `dp_cut = 0`,
+  `frac = 1`, run as one command: particles -> `filter.rs` (slab entry and
+  exit, MLP at the rotation axis, cuts per projection) -> `tracks.rs` (MLP
+  polyline per particle of a block, turned into the object frame, cut to
+  the grid plus 1 mm, 16-bit points of 10 um) -> `solver.rs` (DV sequence in
+  double precision) -> `output.rs` (mean of the blocks, one CT series per
+  step of every iteration via `pdp_core::ctimage`).
+* `pct-recon.md` is the compiled-in default configuration *and* the
+  `--init-config` template, same rules as radiograph-mlp's (template,
+  struct with `deny_unknown_fields`, `Config::validate`, `docs/pct-recon.md`,
+  `Cli::apply`). `config/pct-recon.md` in the repository root is the
+  configuration of the test scan in `data-test/patient-lungs_0003`.
+* The projections are a `project::Projector`: `project::Cpu` and
+  `gpu::Gpu` (wgpu, shader `project.wgsl`). `Grid::walk` in `grid.rs` and
+  `walk` in the shader are the same single-precision operations in the
+  same order - change both or neither; the test
+  `the_gpu_projects_as_the_processors_do` compares them (skipped without a
+  graphics card, as in CI).
+* Back projections add fixed-point numbers (64-bit integers of a
+  power-of-two scale, `project::fixed_scale`; two 32-bit atomics with a
+  carry on the GPU): the volume does not depend on the number of threads or
+  on the GPU's scheduling, not in the last bit. CPU and GPU agree to about
+  1e-5 per projection and 0.002 RSP in the volume after 7 iterations
+  (single-precision walk and forward sums on the GPU).
+* `tests/data/RSP_macro.root` is the output of the original macros
+  (Filter -> Save_MLP_steps -> DV_Sequence, `run_macros.C`) for the
+  phantom `phantom-rotation.root`; `the_volume_is_the_one_of_the_macro`
+  compares with it. A change that makes it fail has changed the volume: it
+  needs a reason in `docs/pct-recon.md` under "Compared with the macros",
+  and a fixture change needs a new reference from the macros (WSL ROOT) -
+  never one regenerated with the tool itself.
+* Nothing of a track's voxels is stored: every projection walks the tracks
+  again. A block lives on the GPU as its 16-bit points (~140 bytes per
+  track); `[mlp] blocks` keeps a block within the card's memory.
 
 ### Installer
 

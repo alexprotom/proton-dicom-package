@@ -1,0 +1,215 @@
+# pct-recon configuration
+
+Settings of `pct-recon`. Only the **value** column of the tables is read:
+change the values there. Everything else - this text, the headings, the
+*meaning* columns - is for the reader, and a table without a `key` and a
+`value` column is not read at all.
+
+* A heading with a name in brackets, such as `## [tracker]`, starts that
+  section; the tables under it belong to it.
+* Values are written as in TOML: numbers (`0.1`, `-29.0`), `true` / `false`,
+  text in quotes (`"ntuple"`, `""` for none), lists in brackets
+  (`[0.0, 0.5]`, `[]` for none). A `|` inside a value is written `\|`.
+* Every key is optional: a file only needs the rows it changes, and anything
+  left out has the value shown here. An unknown key is an error, so a typo
+  does not pass silently.
+* Lengths are in cm and energies in MeV, as in the ROOT file and in the
+  reconstruction macros; only the DICOM keys that say `mm` are in mm.
+
+Write a fresh copy with `pct-recon --init-config`. Without `--config` the
+tool looks for `pct-recon.md` and then `config/pct-recon.md` in the current
+folder, then next to the executable, and otherwise uses the values shown
+here.
+
+A run does the three steps of the macros one after the other:
+
+1. **Filter** (`Filter.C`): the particles of the file, their entry and exit
+   points, and the statistical cuts per projection;
+2. **MLP steps** (`Save_MLP_steps.C`): the most likely path of every
+   particle that passed, one point per `[mlp] step_cm`, turned into the
+   frame of the object;
+3. **DV sequence** (`DV_Sequence.C`, `DV_Optimize.C`): the iterative
+   least-squares solution for the relative stopping power (RSP) of every
+   voxel.
+
+and writes the RSP volume as DICOM CT series: one per iteration, or one per
+step of every iteration (`[output] every_step`).
+
+## [input]
+
+The list of measured particles: a TNtuple with one entry per particle, as
+WEPLator writes it.
+
+| key | value | meaning |
+|---|---|---|
+| `ntuple` | "ntuple" | name of the TNtuple in the ROOT file |
+| `energy_column` | "E0" | kinetic energy of the particle at the nozzle, MeV |
+| `upstream_x_column` | "Xmu" | tracker channel hit in front of the object, x |
+| `upstream_y_column` | "Ymu" | tracker channel hit in front of the object, y |
+| `downstream_x_column` | "Xmd" | tracker channel hit behind the object, x |
+| `downstream_y_column` | "Ymd" | tracker channel hit behind the object, y |
+| `wepl_column` | "wepl" | water-equivalent path length of the particle, cm (`"wepl"` or `"wepl_e"`) |
+| `chi2_column` | "chi2" | quality of the range measurement; see `[cuts] chi2_max` |
+| `time_column` | "t" | projection the particle belongs to (time or angle step), turned into the angle of the object by `[angles]` |
+
+## [tracker]
+
+Beam source and trackers: the eleven numbers of the macros' `Geometry.txt`.
+z runs along the beam, 0 at the isocentre. The same section as in
+radiograph-mlp, and the same Geometry.md serves both.
+
+To keep them in a file of their own, name a Geometry.md (or the macros'
+Geometry.txt) in `geometry_file`; its numbers then replace the ones below.
+`--geometry FILE` on the command line does the same for one run.
+
+**These numbers decide where the particles go.** A wrong offset blurs the
+volume and it still looks like a patient.
+
+| key | value | meaning |
+|---|---|---|
+| `geometry_file` | "" | a Geometry.md or Geometry.txt whose numbers replace the ones below, relative to the folder of this file; `""` = none |
+| `source_distance_x_cm` | 660.0 | distance of the virtual source of the horizontal (x) scanning magnet from the isocentre |
+| `source_distance_y_cm` | 730.0 | distance of the virtual source of the vertical (y) scanning magnet from the isocentre |
+| `upstream_z_cm` | -29.0 | z of the tracker in front of the object |
+| `downstream_z_cm` | 29.0 | z of the tracker behind the object |
+| `upstream_xy_gap_cm` | -0.8 | z of the y layer minus z of the x layer, upstream tracker |
+| `downstream_xy_gap_cm` | -0.2 | z of the y layer minus z of the x layer, downstream tracker |
+| `upstream_offset_cm` | [0.0, 0.0] | position [x, y] of the centre of the upstream tracker |
+| `downstream_offset_cm` | [0.0, 0.0] | position [x, y] of the centre of the downstream tracker |
+| `fiber_width_cm` | 0.101 | width of a fibre; a channel is half a fibre: position = (channel - (channels - 1) / 2) x fiber_width_cm / 2 + offset |
+| `channels` | 768 | channels of a tracker layer |
+
+## [beam]
+
+| key | value | meaning |
+|---|---|---|
+| `rest_energy_mev` | 938.272 | rest energy of the particle: 938.272 for protons |
+| `upstream_range_loss_cm` | 0.5 | range the particle loses between the nozzle and the object, cm of water |
+
+## [angles]
+
+How the object turned. The angle of a particle is
+
+    angle = time x deg_per_time - start_deg, within 0 to 360 degrees
+
+and every particle is put into the frame of the object with its own angle.
+The angle bins of `step_deg` are the projections the cuts work on: each is
+cut by its own particles only.
+
+| key | value | meaning |
+|---|---|---|
+| `step_deg` | 10.0 | width of an angle bin, degrees (the macro's `A_step`); a step that does not divide 360 leaves the rest of the turn out |
+| `deg_per_time` | 1.0 | degrees per unit of the time column (the macro's `aV`; its `0` is `1` here); `1` = the time column is the angle. Negative turns the other way |
+| `start_deg` | 0.0 | angle subtracted before the binning (`startAngle`) |
+| `axis_x_cm` | 0.0 | x of the rotation axis (`xaxis`): the estimate radiograph-mlp prints for the projections of the same file |
+| `axis_z_cm` | 0.0 | z of the rotation axis (`zaxis`): also the middle of the slab a particle is taken to cross, and the plane the cuts look at |
+
+## [filter]
+
+The first step, `Filter.C`.
+
+| key | value | meaning |
+|---|---|---|
+| `field_size_cm` | [12.0, 12.0] | [x, y] of the field: the cut cells cover it, centred on the beam axis, and a particle whose most likely position at the rotation axis is outside is dropped. So is one whose hits in both trackers are further from the middle than half the field in y |
+| `simulation` | false | simulated data: the WET of the tracker fibres is taken off the WEPL (the macro's `sim`) |
+| `fiber_wet_cm` | 0.5 | the WET taken off with `simulation` |
+| `dither` | false | spread each hit evenly over its channel instead of putting it in the middle |
+| `dither_seed` | 1 | seed of the dither; the random numbers depend only on it and on the particle's number in the file |
+
+## [cuts]
+
+Which particles are used. The same section as in radiograph-mlp; here the
+cells cover `[filter] field_size_cm` and every projection is cut on its own.
+
+| key | value | meaning |
+|---|---|---|
+| `chi2_max` | 10.0 | particles with a larger chi2 are dropped |
+| `wepl_range_cm` | [] | `[low, high]`: only particles whose WEPL is strictly inside; `[]` = no cut |
+| `sigma` | 3.0 | statistical cut: in each cell, particles further than this many standard deviations from the mean deflection or the mean WEPL are dropped; `0` = no such cut |
+| `cell_size_cm` | 0.15 | size of the cells of the cuts |
+| `energy_layers` | false | for scans with several beam energies: per cell, use the energies that stop in the range detector with a residual range between the two values below (the lowest energy also with more) |
+| `min_residual_range_cm` | 0.0 | smallest residual range an energy must have in a cell |
+| `max_residual_range_cm` | 14.5 | largest residual range |
+| `min_events` | 10 | particles an energy needs in a cell to decide its WEPL; a cell without such an energy is dropped |
+
+## [mlp]
+
+The second step, `Save_MLP_steps.C`.
+
+| key | value | meaning |
+|---|---|---|
+| `step_cm` | 1.0 | distance along the beam between two points of a most likely path |
+| `blocks` | 8 | the particles are dealt out in turn into this many blocks, and each block is reconstructed on its own; the volume is the mean of the blocks (as `Read_RSP.C` takes it). More blocks need less memory |
+
+## [reconstruction]
+
+The third step, `DV_Sequence.C` with `DV_Optimize.C`. The voxel grid is
+centred on the rotation axis in x and z.
+
+| key | value | meaning |
+|---|---|---|
+| `voxels` | [120, 120, 120] | voxels along x (across the beam at angle 0), y (vertical) and z (along the beam at angle 0) |
+| `voxel_size_cm` | 0.1 | size of a (cubic) voxel |
+| `centre_y_cm` | 0.0 | y of the middle of the grid |
+| `steps` | 5 | directions per iteration (`nSteps`) |
+| `iterations` | 7 | iterations (`nIt`) |
+| `weight_along_track` | false | weight the update of a voxel by 1 - j / n, j the voxel's place among the n voxels of the track (`jWeight`) |
+| `region` | "cylinder" | voxels that are solved: `"cylinder"` = inside the cylinder about the y axis that fits into the grid (`hull = -1`), `"all"` = every voxel (`hull = -2`) |
+| `report_slices` | [] | `[first, last]` y slice (from 0) of the statistics printed after every iteration; `[]` = all |
+| `device` | "gpu" | `"gpu"`: the graphics card (Direct3D 12, Vulkan or Metal), and the processors when there is none; `"cpu"`: the processors. On the command line: `--device` |
+| `threads` | 0 | threads on the processors; `0` = all processors but two |
+
+## [output]
+
+| key | value | meaning |
+|---|---|---|
+| `every_step` | true | `true`: one CT series per step of every iteration - after step n, the volume the iteration gives with its first n directions; `false`: one per iteration |
+
+## [volume]
+
+The DICOM CT series of the RSP. The same keys as the `[volume]` section of
+prad-rti-gen.
+
+| key | value | meaning |
+|---|---|---|
+| `slice_axis` | "y" | axis of the grid along which the volume is cut into slices: `"x"`, `"y"` or `"z"` |
+| `patient_axes` | ["L", "S", "P"] | where the +x, +y and +z axes of the grid point in the patient: L left, R right, A anterior, P posterior, S superior (head), I inferior (feet). Check against a known structure: a wrong entry gives a mirrored patient that still looks like a patient |
+| `slice_thickness_mm` | 0.0 | slice thickness, mm; `0` = the voxel size. A slice is the mean of the volume over its thickness |
+| `output` | "rsp" | `"rsp"`: the RSP itself (water 1); `"hu"`: 1000 x (RSP - 1), for software that takes every CT for Hounsfield units |
+| `rescale_slope` | 0.001 | RSP per stored 16-bit pixel value; raised (next power of ten, with a warning) if the volume would not fit |
+| `rescale_type` | "" | Rescale Type (0028,1054); `""` = `"RSP"` / `"HU"` |
+| `window` | [] | display window [centre, width] in the stored unit; `[]` = RSP 0 to 2 |
+| `patient_position` | "HFS" | Patient Position (0018,5100), e.g. HFS (head first supine); may be empty |
+| `series_number` | 2 | Series Number of the first series; the next ones count up |
+| `series_description` | "Proton CT (RSP)" | Series Description; the iteration and step are added |
+
+## [patient]
+
+| key | value | meaning |
+|---|---|---|
+| `name` | "PCT^Phantom" | Patient's Name, DICOM format Family^Given |
+| `id` | "PCT0001" | Patient ID |
+| `birth_date` | "" | YYYYMMDD or empty |
+| `sex` | "" | M, F, O or empty |
+
+## [study]
+
+Leave the UIDs empty to generate new ones. Set the study and
+frame-of-reference UIDs to those of a planning CT to link the volumes to
+that study.
+
+| key | value | meaning |
+|---|---|---|
+| `study_instance_uid` | "" | Study Instance UID |
+| `series_instance_uid` | "" | not used: every series gets a new one |
+| `frame_of_reference_uid` | "" | Frame of Reference UID: all series of a run share one |
+| `study_id` | "1" | Study ID |
+| `study_description` | "Proton CT" | Study Description |
+| `accession_number` | "" | Accession Number |
+| `referring_physician` | "" | Referring Physician's Name |
+| `series_number` | 1 | not used: see `[volume] series_number` |
+| `series_description` | "" | not used: see `[volume] series_description` |
+| `operator` | "" | Operators' Name |
+| `institution_name` | "" | Institution Name |
+| `manufacturer` | "" | Manufacturer |
+| `specific_character_set` | "ISO_IR 100" | Specific Character Set: "ISO_IR 100" = Latin-1, "ISO_IR 192" = UTF-8 |

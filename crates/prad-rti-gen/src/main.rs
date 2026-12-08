@@ -123,7 +123,7 @@ fn convert_volume(
     }
 
     let vol = volume::read_volume(input, &cfg.volume, run.iteration)?;
-    let slices = volume::slice(&vol, &cfg.volume, run.thickness_mm)?;
+    let slices = pdp_core::ctimage::slice(&vol.grid, &cfg.volume.layout(), run.thickness_mm)?;
 
     // Only now, with the new series ready, do the old slices go. All of
     // them: a series that got shorter must not keep the tail of the old one,
@@ -143,10 +143,16 @@ fn convert_volume(
         &stem,
     )?;
 
-    let [nx, ny, nz] = vol.dims;
+    let [nx, ny, nz] = vol.grid.dims;
     println!(
         "OK\n        iteration {} of {}..{} ({} entries): {nx} x {ny} x {nz} voxels of {} mm, RSP {:.3}..{:.3}",
-        vol.iteration, vol.iterations.0, vol.iterations.1, vol.entries, vol.voxel_mm, s.min, s.max
+        vol.iteration,
+        vol.iterations.0,
+        vol.iterations.1,
+        vol.entries,
+        vol.grid.voxel_mm,
+        s.min,
+        s.max
     );
     println!(
         "        {} slices of {} mm along {}, {} x {} px of {} mm, {} per pixel value",

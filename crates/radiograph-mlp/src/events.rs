@@ -9,9 +9,11 @@
 
 use crate::config::Config;
 use crate::image::Grid;
-use crate::parallel;
-use crate::physics::{self, Hits, Path};
+use pdp_core::cuts::Particles;
+use pdp_core::parallel;
+use pdp_core::physics::{self, Path};
 use pdp_core::rootfile::{Column, RootFile, Tree};
+use pdp_core::tracker::Dither;
 use std::fs::File;
 use std::path::PathBuf;
 
@@ -40,6 +42,18 @@ pub struct Events {
 impl Events {
     pub fn len(&self) -> usize {
         self.x.len()
+    }
+
+    /// The columns the cuts look at.
+    pub fn particles(&self) -> Particles<'_> {
+        Particles {
+            energy: &self.energy,
+            scatter_x: &self.scatter_x,
+            scatter_y: &self.scatter_y,
+            x: &self.x,
+            y: &self.y,
+            wepl: &self.wepl,
+        }
     }
 
     fn append(&mut self, other: &mut Events) {
@@ -157,33 +171,6 @@ fn column_names(cfg: &Config) -> Vec<&str> {
     names
 }
 
-/// Uniform numbers in [0, 1) for the dither of one particle: SplitMix64
-/// started from the seed, the file and the entry. Which thread traces the
-/// particle, and in what order, does not enter.
-struct Dither(u64);
-
-impl Dither {
-    fn new(seed: u64, input: usize, entry: u64) -> Dither {
-        let mut d = Dither(seed ^ (input as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93));
-        d.0 = d.next_u64() ^ entry;
-        d
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    /// Uniform in [-half, half).
-    fn uniform(&mut self, half: f64) -> f64 {
-        let unit = (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64;
-        (2.0 * unit - 1.0) * half
-    }
-}
-
 /// Everything a block needs that does not change from block to block.
 struct Tracer<'a> {
     cfg: &'a Config,
@@ -211,7 +198,6 @@ impl Tracer<'_> {
             read: energy.len() as u64,
             ..Counts::default()
         };
-        let half_channel = 0.25 * t.fiber_width_cm;
 
         for k in 0..energy.len() {
             // A chi2 that is not a number is not a good chi2.
@@ -256,23 +242,12 @@ impl Tracer<'_> {
             };
             let range_in = range - cfg.beam.upstream_range_loss_cm;
 
-            let mut hits = Hits {
-                xu: t.channel_position(f64::from(xmu[k])),
-                yu: t.channel_position(f64::from(ymu[k])),
-                xd: t.channel_position(f64::from(xmd[k])),
-                yd: t.channel_position(f64::from(ymd[k])),
-            };
-            if cfg.reconstruction.dither {
-                let mut d = Dither::new(cfg.reconstruction.dither_seed, input, start + k as u64);
-                hits.xu += d.uniform(half_channel);
-                hits.yu += d.uniform(half_channel);
-                hits.xd += d.uniform(half_channel);
-                hits.yd += d.uniform(half_channel);
-            }
-            hits.xu += t.upstream_offset_cm[0];
-            hits.yu += t.upstream_offset_cm[1];
-            hits.xd += t.downstream_offset_cm[0];
-            hits.yd += t.downstream_offset_cm[1];
+            let channels = [xmu[k], ymu[k], xmd[k], ymd[k]].map(f64::from);
+            let mut dither = cfg
+                .reconstruction
+                .dither
+                .then(|| Dither::new(cfg.reconstruction.dither_seed, input, start + k as u64));
+            let hits = t.hits(channels, dither.as_mut());
 
             let (x, y) = match physics::position_in_plane(&self.setup, &hits, range_in, w) {
                 Path::At(x, y) => (x as f32, y as f32),

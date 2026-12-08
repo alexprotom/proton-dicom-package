@@ -32,6 +32,7 @@ A snap runs confined: it sees what its interfaces grant and nothing else.
 |---|---|---|
 | `home` | automatically | your home folder, **except hidden files and folders** at its top level |
 | `removable-media` | **by hand, once** | `/media`, `/run/media` and `/mnt`: USB drives, mounted shares |
+| `opengl` (pct-recon) | automatically | the graphics card and its driver: pct-recon runs its projections there through Vulkan (the snap brings the Vulkan loader, `libvulkan1`), and on the processors when the driver offers no Vulkan |
 
 ```text
 sudo snap connect proton-dicom-package:removable-media
@@ -46,7 +47,9 @@ the snap can read too.
 
 ## The recipe
 
-* **`base: core24`, strict confinement** - the tools need nothing but files.
+* **`base: core24`, strict confinement** - the tools need nothing but files,
+  and pct-recon the graphics card (`opengl`, and the Vulkan loader staged
+  into the snap).
 * **One part, `plugin: rust`**: `cargo install --locked --path <crate>` for
   every crate in `rust-path`, with the workspace's `Cargo.lock` and release
   profile, using the current stable toolchain from rustup. The version is

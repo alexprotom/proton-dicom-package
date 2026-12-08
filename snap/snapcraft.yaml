@@ -24,6 +24,12 @@ description: |
     and RotatingMovie.C. One radiograph per file, or one per angle of a
     turning object. Writes DICOM RT Images and, on request, PNG pictures.
     Multithreaded; configured in Markdown.
+  * pct-recon - reconstructs a proton CT volume from the same lists of
+    particles in one run of the three steps of the ROOT macros: Filter (cuts
+    per projection), the most likely path of every particle, and the
+    iterative least-squares solver (DV_Sequence). The projections run on the
+    graphics card (Vulkan) or on all processors. Writes the relative
+    stopping power as DICOM CT series, one per step of every iteration.
 
   The commands are proton-dicom-package.<tool>, for example
   `proton-dicom-package.prad-rti-gen --help`. A short name is one alias away:
@@ -52,6 +58,12 @@ parts:
     rust-path:
       - crates/prad-rti-gen
       - crates/radiograph-mlp
+      - crates/pct-recon
+    # The Vulkan loader, which pct-recon opens to reach the graphics card;
+    # the driver comes from the host through the opengl interface. Without
+    # one, pct-recon runs on the processors.
+    stage-packages:
+      - libvulkan1
     override-pull: |
       craftctl default
       # The workspace version, read the same way as by the release workflow.
@@ -68,3 +80,10 @@ apps:
     plugs:
       - home
       - removable-media
+  pct-recon:
+    command: bin/pct-recon
+    plugs:
+      - home
+      - removable-media
+      # The graphics card: its device nodes and the driver's Vulkan library.
+      - opengl

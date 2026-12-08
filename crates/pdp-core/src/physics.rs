@@ -181,43 +181,51 @@ fn exit_point(
     ))
 }
 
-/// Position of the particle in the image plane.
+/// The slab a particle crossed (`EntryExit.C` without a hull): entered on
+/// the line from the source through its upstream hit, left at its most
+/// likely exit point (`MLI.C`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Slab {
+    /// Entry point, on the upstream face of the slab.
+    pub x0: f64,
+    pub y0: f64,
+    pub z0: f64,
+    /// Exit point, on the downstream face.
+    pub x2: f64,
+    pub y2: f64,
+    pub z2: f64,
+}
+
+/// How a particle went through the object.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Crossing {
+    /// Its WEPL is too small for an object to speak of: a straight line
+    /// from one hit to the other.
+    Straight,
+    Slab(Slab),
+}
+
+/// Whether and where the particle crossed the object: a slab of water as
+/// thick as its WEPL along its path, centred on `s.object_centre`.
 ///
 /// `range_in` is the range the particle has left when it reaches the
-/// object, `wepl` what the object took of it.
-pub fn position_in_plane(s: &Setup, hits: &Hits, range_in: f64, wepl: f64) -> Path {
-    let at = |x: f64, y: f64| {
-        if x.is_finite() && y.is_finite() {
-            Path::At(x, y)
-        } else {
-            Path::NotFinite
-        }
-    };
-
+/// object, `wepl` what the object took of it. The error is what becomes of
+/// a particle without a path: [`Path::BeyondRange`] or [`Path::NotFinite`].
+pub fn crossing(s: &Setup, hits: &Hits, range_in: f64, wepl: f64) -> Result<Crossing, Path> {
     // A hit that is not a number has no path. Said here, before it turns
     // up further down as an energy that cannot be looked up.
     if ![hits.xu, hits.yu, hits.xd, hits.yd]
         .iter()
         .all(|v| v.is_finite())
     {
-        return Path::NotFinite;
+        return Err(Path::NotFinite);
     }
-
     if wepl < MIN_OBJECT_WEPL_CM {
-        // Nothing in the way: straight from one hit to the other. (The
-        // macro takes this line at the object centre; taken at the image
-        // plane it is the same point whenever the two coincide, and the
-        // right one when they do not.)
-        let tan_x = (hits.xd - hits.xu) / (s.downstream_zx - s.upstream_zx);
-        let tan_y = (hits.yd - hits.yu) / (s.downstream_zy - s.upstream_zy);
-        return at(
-            hits.xu + tan_x * (s.plane - s.upstream_zx),
-            hits.yu + tan_y * (s.plane - s.upstream_zy),
-        );
+        return Ok(Crossing::Straight);
     }
     // The last point of the slab has to be reached with energy to spare.
     if wepl.is_nan() || range_in.is_nan() || range_in <= wepl {
-        return Path::BeyondRange;
+        return Err(Path::BeyondRange);
     }
 
     // Direction from the source through the upstream hit, and the slab of
@@ -232,15 +240,89 @@ pub fn position_in_plane(s: &Setup, hits: &Hits, range_in: f64, wepl: f64) -> Pa
     let y0 = hits.yu + tan_y * (z0 - s.upstream_zy);
 
     let Some((x2, y2)) = exit_point(s, (x0, y0, z0), z2, hits, range_in) else {
-        return Path::BeyondRange;
+        return Err(Path::BeyondRange);
     };
+    Ok(Crossing::Slab(Slab {
+        x0,
+        y0,
+        z0,
+        x2,
+        y2,
+        z2,
+    }))
+}
 
-    // From here on `MLP_plane.C`.
-    let tan_x0 = x0 / (s.source_x + z0);
-    let tan_y0 = y0 / (s.source_y + z0);
-    let tan_x2 = (hits.xd - x2) / (s.downstream_zx - z2);
-    let tan_y2 = (hits.yd - y2) / (s.downstream_zy - z2);
+/// x and y at depth `z` of the straight line from one hit to the other.
+pub fn straight_at(s: &Setup, hits: &Hits, z: f64) -> (f64, f64) {
+    let tan_x = (hits.xd - hits.xu) / (s.downstream_zx - s.upstream_zx);
+    let tan_y = (hits.yd - hits.yu) / (s.downstream_zy - s.upstream_zy);
+    (
+        hits.xu + tan_x * (z - s.upstream_zx),
+        hits.yu + tan_y * (z - s.upstream_zy),
+    )
+}
 
+/// `Path::At`, when both are numbers.
+fn at(x: f64, y: f64) -> Path {
+    if x.is_finite() && y.is_finite() {
+        Path::At(x, y)
+    } else {
+        Path::NotFinite
+    }
+}
+
+/// Position of the particle in the image plane.
+///
+/// `range_in` is the range the particle has left when it reaches the
+/// object, `wepl` what the object took of it.
+pub fn position_in_plane(s: &Setup, hits: &Hits, range_in: f64, wepl: f64) -> Path {
+    match crossing(s, hits, range_in, wepl) {
+        Err(path) => path,
+        Ok(Crossing::Straight) => {
+            // Nothing in the way: straight from one hit to the other. (The
+            // macro takes this line at the object centre; taken at the image
+            // plane it is the same point whenever the two coincide, and the
+            // right one when they do not.)
+            let (x, y) = straight_at(s, hits, s.plane);
+            at(x, y)
+        }
+        Ok(Crossing::Slab(slab)) => slab_position(s, hits, &slab, range_in, wepl),
+    }
+}
+
+/// Directions in which a particle enters and leaves its slab, as tangents:
+/// from the source through the entry point, and from the exit point to the
+/// downstream hit.
+struct Directions {
+    tan_x0: f64,
+    tan_y0: f64,
+    tan_x2: f64,
+    tan_y2: f64,
+}
+
+impl Directions {
+    fn of(s: &Setup, hits: &Hits, slab: &Slab) -> Directions {
+        Directions {
+            tan_x0: slab.x0 / (s.source_x + slab.z0),
+            tan_y0: slab.y0 / (s.source_y + slab.z0),
+            tan_x2: (hits.xd - slab.x2) / (s.downstream_zx - slab.z2),
+            tan_y2: (hits.yd - slab.y2) / (s.downstream_zy - slab.z2),
+        }
+    }
+}
+
+/// `MLP_plane.C`: the most likely position in the image plane of a
+/// particle that crossed `slab`.
+pub fn slab_position(s: &Setup, hits: &Hits, slab: &Slab, range_in: f64, wepl: f64) -> Path {
+    let Slab {
+        x0,
+        y0,
+        z0,
+        x2,
+        y2,
+        z2,
+    } = *slab;
+    let d = Directions::of(s, hits, slab);
     if s.plane < z0 + FACE_MARGIN_CM {
         // In front of the object: still on the line from the source.
         return at(
@@ -250,14 +332,29 @@ pub fn position_in_plane(s: &Setup, hits: &Hits, range_in: f64, wepl: f64) -> Pa
     }
     if s.plane >= z2 - FACE_MARGIN_CM {
         // Behind it: already on the line to the downstream hit.
-        return at(x2 + (s.plane - z2) * tan_x2, y2 + (s.plane - z2) * tan_y2);
+        return at(
+            x2 + (s.plane - z2) * d.tan_x2,
+            y2 + (s.plane - z2) * d.tan_y2,
+        );
     }
+    inside(s, slab, &d, range_in, wepl, s.plane)
+}
 
-    // Inside: the most likely position given entry and exit, each with its
-    // direction, and the scattering before and after the plane.
-    let dz1 = s.plane - z0;
-    let dz2 = z2 - s.plane;
-    let path = (z2 - z0) * (1.0 + tan_x0 * tan_x0 + tan_y0 * tan_y0).sqrt();
+/// The most likely position at depth `plane` inside the slab, given entry
+/// and exit, each with its direction, and the scattering before and after
+/// the plane.
+fn inside(s: &Setup, slab: &Slab, d: &Directions, range_in: f64, wepl: f64, plane: f64) -> Path {
+    let Slab {
+        x0,
+        y0,
+        z0,
+        x2,
+        y2,
+        z2,
+    } = *slab;
+    let dz1 = plane - z0;
+    let dz2 = z2 - plane;
+    let path = (z2 - z0) * (1.0 + d.tan_x0 * d.tan_x0 + d.tan_y0 * d.tan_y0).sqrt();
     let density = wepl / path;
     let d1 = path * (dz1 / (z2 - z0));
     let (Some(s1), Some(s2)) = (
@@ -284,9 +381,46 @@ pub fn position_in_plane(s: &Setup, hits: &Hits, range_in: f64, wepl: f64) -> Pa
         (mc * v0 - mb * v1) / det
     };
     at(
-        solve(x0, tan_x0.atan(), x2, tan_x2.atan()),
-        solve(y0, tan_y0.atan(), y2, tan_y2.atan()),
+        solve(x0, d.tan_x0.atan(), x2, d.tan_x2.atan()),
+        solve(y0, d.tan_y0.atan(), y2, d.tan_y2.atan()),
     )
+}
+
+/// Depths (cm) closer than this to the exit face get no point of their own
+/// in [`mlp_steps`], as in `MLP_Calc.C`.
+const STEP_MARGIN_CM: f64 = 0.001;
+
+/// `MLP_Calc.C`: the most likely path inside the slab, one point every
+/// `step` cm of depth from the entry face - `z0 + step`, `z0 + 2 step`, ...
+/// as long as the exit face is more than 0.001 cm further. The points are
+/// appended to `out` as `[x, y, z]`; none for a slab thinner than a step.
+///
+/// The direction of entry is that of the line from the source through the
+/// entry point, as in `MLP_plane.C` (`Save_MLP_steps.C` divides the entry
+/// point by the distance of the source from the *tracker* instead, which
+/// tilts the direction by a few per cent).
+pub fn mlp_steps(
+    s: &Setup,
+    hits: &Hits,
+    slab: &Slab,
+    range_in: f64,
+    wepl: f64,
+    step: f64,
+    out: &mut Vec<[f64; 3]>,
+) -> Result<(), Path> {
+    let steps = ((slab.z2 - slab.z0 - STEP_MARGIN_CM) / step).floor();
+    if steps.is_nan() || steps < 1.0 {
+        return Ok(());
+    }
+    let d = Directions::of(s, hits, slab);
+    for j in 1..=steps as u64 {
+        let z = slab.z0 + j as f64 * step;
+        match inside(s, slab, &d, range_in, wepl, z) {
+            Path::At(x, y) => out.push([x, y, z]),
+            other => return Err(other),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -514,5 +648,53 @@ mod tests {
         let range_in = range_of(100.0).unwrap();
         assert_eq!(position_in_plane(&s, &hits, range_in, 5.0), Path::NotFinite);
         assert_eq!(position_in_plane(&s, &hits, range_in, 0.0), Path::NotFinite);
+    }
+
+    #[test]
+    fn the_slab_is_as_thick_as_the_wepl_and_centred_on_the_object() {
+        let s = setup();
+        let range_in = range_of(200.0).unwrap();
+        let hits = straight(&s, 0.0, 0.0);
+        let Ok(Crossing::Slab(slab)) = crossing(&s, &hits, range_in, 12.0) else {
+            panic!("no slab");
+        };
+        assert!(close(slab.z0, -6.0, 1e-12) && close(slab.z2, 6.0, 1e-12));
+        assert!(close(slab.x0, 0.0, 1e-12) && close(slab.x2, 0.0, 1e-12));
+        // Almost no WEPL: no object, a straight line.
+        assert_eq!(crossing(&s, &hits, range_in, 0.05), Ok(Crossing::Straight));
+        assert_eq!(
+            crossing(&s, &hits, range_in, range_in),
+            Err(Path::BeyondRange)
+        );
+    }
+
+    #[test]
+    fn the_mlp_steps_are_the_positions_in_planes_at_those_depths() {
+        let mut s = setup();
+        let range_in = range_of(200.0).unwrap();
+        let mut hits = straight(&s, 2.0, -1.0);
+        hits.xd += 0.8;
+        hits.yd -= 0.3;
+        let Ok(Crossing::Slab(slab)) = crossing(&s, &hits, range_in, 15.0) else {
+            panic!("no slab");
+        };
+        let mut steps = Vec::new();
+        mlp_steps(&s, &hits, &slab, range_in, 15.0, 1.0, &mut steps).unwrap();
+        // 15 cm of depth (a little less along z): a point every cm, none on
+        // the exit face.
+        let depth = slab.z2 - slab.z0;
+        assert_eq!(steps.len(), ((depth - 0.001) / 1.0).floor() as usize);
+        for p in &steps {
+            s.plane = p[2];
+            let Path::At(x, y) = slab_position(&s, &hits, &slab, range_in, 15.0) else {
+                panic!("no position at {}", p[2]);
+            };
+            assert!(close(x, p[0], 1e-12) && close(y, p[1], 1e-12), "{p:?}");
+        }
+        // The path bends from the entry towards the exit.
+        assert!(steps.first().unwrap()[0] < steps.last().unwrap()[0]);
+        // A slab thinner than a step has no point inside.
+        mlp_steps(&s, &hits, &slab, range_in, 15.0, 20.0, &mut steps).unwrap();
+        assert_eq!(steps.len(), ((depth - 0.001) / 1.0).floor() as usize);
     }
 }

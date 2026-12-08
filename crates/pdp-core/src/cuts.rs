@@ -1,5 +1,7 @@
-//! Which particles make the image: the statistical cuts of
-//! `Statistical_Cuts.C` and the choice of beam energies of `EnergyLayers.C`.
+//! Which particles are used: the statistical cuts of `Statistical_Cuts.C`
+//! and the choice of beam energies of `EnergyLayers.C`, which the
+//! radiographs of radiograph-mlp and the `Filter` step of pct-recon both
+//! apply.
 //!
 //! Both work on cells that are coarser than the pixels. The statistics of
 //! one cell do not depend on any other cell, so the cells are handed to all
@@ -7,10 +9,84 @@
 //! the order of the file, which makes the result the same for any number of
 //! threads.
 
-use crate::config::{Config, CutsCfg};
-use crate::events::Events;
+use crate::config::finite;
 use crate::parallel;
 use crate::physics;
+use serde::Deserialize;
+
+/// The `[cuts]` section: the plain cuts on single particles and the
+/// statistical ones on the particles of a cell.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CutsCfg {
+    pub chi2_max: f64,
+    pub wepl_range_cm: Vec<f64>,
+    pub sigma: f64,
+    pub cell_size_cm: f64,
+    pub energy_layers: bool,
+    pub min_residual_range_cm: f64,
+    pub max_residual_range_cm: f64,
+    pub min_events: u32,
+}
+
+impl CutsCfg {
+    pub fn validate(&self) -> Result<(), String> {
+        finite("cuts.chi2_max", &[self.chi2_max])?;
+        finite("cuts.wepl_range_cm", &self.wepl_range_cm)?;
+        match self.wepl_range_cm[..] {
+            [] => {}
+            [low, high] if low < high => {}
+            _ => return Err("cuts.wepl_range_cm must be [] or [low, high] with low < high".into()),
+        }
+        if !self.sigma.is_finite() || self.sigma < 0.0 {
+            return Err("cuts.sigma must be 0 (no cut) or more".into());
+        }
+        if !self.cell_size_cm.is_finite() || self.cell_size_cm <= 0.0 {
+            return Err("cuts.cell_size_cm must be > 0".into());
+        }
+        if !self.min_residual_range_cm.is_finite()
+            || !self.max_residual_range_cm.is_finite()
+            || self.min_residual_range_cm < 0.0
+            || self.max_residual_range_cm < self.min_residual_range_cm
+        {
+            return Err(
+                "cuts.min_residual_range_cm must be 0 or more and not above \
+                 cuts.max_residual_range_cm"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Whether a particle with this chi2 and WEPL passes the plain cuts.
+    /// A chi2 that is not a number is not a good chi2.
+    pub fn chi2_passes(&self, chi2: f64) -> bool {
+        !chi2.is_nan() && chi2 <= self.chi2_max
+    }
+
+    /// Whether a WEPL is inside `wepl_range_cm` (always, without a range).
+    pub fn wepl_passes(&self, wepl: f64) -> bool {
+        match self.wepl_range_cm[..] {
+            [low, high] => wepl > low && wepl < high,
+            _ => true,
+        }
+    }
+}
+
+/// What the cuts look at: one entry per particle in every column. The
+/// tools keep more about a particle; these are the columns the cuts read.
+#[derive(Debug, Clone, Copy)]
+pub struct Particles<'a> {
+    /// Beam energy, MeV, as it is in the file.
+    pub energy: &'a [f32],
+    /// Deflection: downstream minus upstream hit, x and y.
+    pub scatter_x: &'a [f32],
+    pub scatter_y: &'a [f32],
+    /// Position in the plane of the cells.
+    pub x: &'a [f32],
+    pub y: &'a [f32],
+    pub wepl: &'a [f32],
+}
 
 /// Range of the histograms the macro takes its means from: a value outside
 /// is not part of a mean or a standard deviation.
@@ -33,10 +109,11 @@ const MAX_LAYER_CELLS: u64 = 1 << 26;
 /// The cells of the cuts: squares of `cuts.cell_size_cm`, centred on the
 /// beam axis like the image.
 ///
-/// The macro has as many cells as fit into the image whole and lets the
-/// rim that is left over fall where it may (dropped on two sides, added to
-/// the first cell on the other two). Here the cells have the same edges,
-/// and one more row of them all around takes the rim, so that every
+/// The macros have a number of whole cells - as many as fit into the image
+/// (`Radiograph_MLP.C`), or as many as cover the field (`Filter.C`) - and
+/// let the rim that is left over fall where it may (dropped on two sides,
+/// added to the first cell on the other two). Here the cells have the same
+/// edges, and one more row of them all around takes the rim, so that every
 /// particle of the image is in a cell of its own neighbourhood.
 #[derive(Debug, Clone, Copy)]
 pub struct CutGrid {
@@ -50,9 +127,9 @@ pub struct CutGrid {
 }
 
 impl CutGrid {
-    pub fn new(cfg: &Config) -> CutGrid {
-        let (whole_x, whole_y) = cfg.cut_cells();
-        let cell = cfg.cuts.cell_size_cm;
+    /// `whole_x` x `whole_y` whole cells of `cell` cm, centred on the beam
+    /// axis, and the rim around them.
+    pub fn new(whole_x: u64, whole_y: u64, cell: f64) -> CutGrid {
         CutGrid {
             nx: whole_x as usize + 2,
             ny: whole_y as usize + 2,
@@ -64,6 +141,15 @@ impl CutGrid {
 
     pub fn cells(&self) -> usize {
         self.nx * self.ny
+    }
+
+    /// Whether a point lies in one of the whole cells, not in the rim.
+    pub fn covers(&self, x: f32, y: f32) -> bool {
+        let inside = |p: f32, low: f64, n: usize| {
+            let k = ((f64::from(p) - low) / self.cell).floor();
+            k >= 0.0 && k < (n - 2) as f64
+        };
+        inside(x, self.x_low, self.nx) && inside(y, self.y_low, self.ny)
     }
 
     /// The cell of a point of the image.
@@ -127,7 +213,7 @@ impl Window {
     /// `members` of one cell, each taken ten times: first from all
     /// particles, then from those within `sigma` standard deviations of
     /// the last estimate.
-    fn of(ev: &Events, members: &[u32], sigma: f64) -> Window {
+    fn of(ev: &Particles<'_>, members: &[u32], sigma: f64) -> Window {
         let scatter = |i: u32| {
             (
                 f64::from(ev.scatter_x[i as usize]),
@@ -186,7 +272,7 @@ impl Window {
     }
 
     /// Strictly within `sigma` standard deviations in all three.
-    fn keeps(&self, ev: &Events, i: u32, sigma: f64) -> bool {
+    fn keeps(&self, ev: &Particles<'_>, i: u32, sigma: f64) -> bool {
         let inside = |v: f32, (mean, s): (f64, f64)| {
             let v = f64::from(v);
             v > mean - sigma * s && v < mean + sigma * s
@@ -209,7 +295,7 @@ struct Cells {
 }
 
 impl Cells {
-    fn new(ev: &Events, grid: &CutGrid, subset: &[u32]) -> Cells {
+    fn new(ev: &Particles<'_>, grid: &CutGrid, subset: &[u32]) -> Cells {
         let cell: Vec<u32> = subset
             .iter()
             .map(|&i| grid.cell_of(ev.x[i as usize], ev.y[i as usize]) as u32)
@@ -243,7 +329,7 @@ impl Cells {
 /// `sigma` standard deviations of their cell in deflection and in WEPL.
 /// The result is in the order of `subset`.
 fn statistical(
-    ev: &Events,
+    ev: &Particles<'_>,
     grid: &CutGrid,
     subset: &[u32],
     sigma: f64,
@@ -291,7 +377,7 @@ struct Layer {
 
 /// Sort the particles `subset` by beam energy. Energies that agree in their
 /// whole MeV are one energy (300 and 299.99997 MeV are the same beam).
-fn layers(ev: &Events, subset: &[u32]) -> Result<Vec<Layer>, String> {
+fn layers(ev: &Particles<'_>, subset: &[u32]) -> Result<Vec<Layer>, String> {
     let mut layers: Vec<Layer> = Vec::new();
     let mut by_key = std::collections::HashMap::new();
     for &i in subset {
@@ -325,7 +411,7 @@ fn layers(ev: &Events, subset: &[u32]) -> Result<Vec<Layer>, String> {
 /// energy of the scan is also used with more than the maximum residual
 /// range: there is nothing better for the thinnest parts.
 fn energy_layers(
-    ev: &Events,
+    ev: &Particles<'_>,
     subset: &[u32],
     grid: &CutGrid,
     cuts: &CutsCfg,
@@ -405,42 +491,95 @@ fn energy_layers(
 }
 
 /// Of the particles `subset` (one radiograph: all particles, or those of
-/// one projection), the ones that make the image, and how many beam
+/// one projection), the ones that pass the cuts, and how many beam
 /// energies were told apart (0 when the energy layers are off).
 pub fn select(
-    ev: &Events,
+    ev: &Particles<'_>,
     subset: &[u32],
-    cfg: &Config,
+    grid: &CutGrid,
+    cuts: &CutsCfg,
     threads: usize,
 ) -> Result<(Vec<u32>, usize), String> {
-    let grid = CutGrid::new(cfg);
-    if cfg.cuts.energy_layers {
-        energy_layers(ev, subset, &grid, &cfg.cuts, threads)
-    } else if cfg.cuts.sigma > 0.0 {
-        Ok((statistical(ev, &grid, subset, cfg.cuts.sigma, threads), 0))
+    if cuts.energy_layers {
+        energy_layers(ev, subset, grid, cuts, threads)
+    } else if cuts.sigma > 0.0 {
+        Ok((statistical(ev, grid, subset, cuts.sigma, threads), 0))
     } else {
         Ok((subset.to_vec(), 0))
     }
-}
-
-/// All particles, for [`select`].
-#[cfg(test)]
-fn all(ev: &Events) -> Vec<u32> {
-    (0..ev.len() as u32).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The particles of a test, kept as the tools keep them.
+    #[derive(Default)]
+    struct Events {
+        energy: Vec<f32>,
+        scatter_x: Vec<f32>,
+        scatter_y: Vec<f32>,
+        x: Vec<f32>,
+        y: Vec<f32>,
+        wepl: Vec<f32>,
+    }
+
+    impl Events {
+        fn len(&self) -> usize {
+            self.x.len()
+        }
+        fn view(&self) -> Particles<'_> {
+            Particles {
+                energy: &self.energy,
+                scatter_x: &self.scatter_x,
+                scatter_y: &self.scatter_y,
+                x: &self.x,
+                y: &self.y,
+                wepl: &self.wepl,
+            }
+        }
+    }
+
+    /// The cut cells and the `[cuts]` section of a test.
+    #[derive(Clone)]
+    struct Config {
+        grid: CutGrid,
+        cuts: CutsCfg,
+    }
+
+    /// The defaults of radiograph-mlp on `whole` x `whole` cells of `cell` cm.
+    fn cells(whole: u64, cell: f64) -> Config {
+        Config {
+            grid: CutGrid::new(whole, whole, cell),
+            cuts: CutsCfg {
+                chi2_max: 10.0,
+                wepl_range_cm: Vec::new(),
+                sigma: 3.0,
+                cell_size_cm: cell,
+                energy_layers: true,
+                min_residual_range_cm: 2.0,
+                max_residual_range_cm: 11.0,
+                min_events: 10,
+            },
+        }
+    }
+
     /// A 2 x 2 cm image in cells of 1 cm: four whole cells, no rim in use.
     fn config() -> Config {
-        let mut cfg = Config::default_config();
-        cfg.reconstruction.columns = 20;
-        cfg.reconstruction.rows = 20;
-        cfg.reconstruction.pixel_size_cm = 0.1;
-        cfg.cuts.cell_size_cm = 1.0;
-        cfg
+        cells(2, 1.0)
+    }
+
+    fn select(
+        ev: &Events,
+        subset: &[u32],
+        cfg: &Config,
+        threads: usize,
+    ) -> Result<(Vec<u32>, usize), String> {
+        super::select(&ev.view(), subset, &cfg.grid, &cfg.cuts, threads)
+    }
+
+    fn all(ev: &Events) -> Vec<u32> {
+        (0..ev.len() as u32).collect()
     }
 
     fn push(ev: &mut Events, energy: f32, x: f32, y: f32, scatter: (f32, f32), wepl: f32) {
@@ -466,8 +605,11 @@ mod tests {
     fn the_cut_cells_have_the_edges_of_the_macro_and_a_rim_around_them() {
         // 40 cm in cells of 0.15 cm: 266 whole cells from -19.95 to 19.95,
         // and the 0.05 cm on either side are the rim.
-        let grid = CutGrid::new(&Config::default_config());
+        let grid = CutGrid::new(266, 266, 0.15);
         assert_eq!((grid.nx, grid.ny), (268, 268));
+        // The whole cells, not the rim, are what a field covers.
+        assert!(grid.covers(-19.94, 0.0) && grid.covers(19.94, -19.94));
+        assert!(!grid.covers(-19.96, 0.0) && !grid.covers(0.0, 19.96));
         assert!((grid.x_low + 19.95).abs() < 1e-12);
         let column = |x: f32| grid.cell_of(x, 0.0) / grid.ny;
         assert_eq!(column(-19.99), 0);
@@ -560,10 +702,8 @@ mod tests {
 
     #[test]
     fn the_result_does_not_depend_on_the_number_of_threads() {
-        let mut cfg = Config::default_config();
-        cfg.reconstruction.columns = 100;
-        cfg.reconstruction.rows = 100;
-        cfg.cuts.cell_size_cm = 0.7;
+        // 10 x 10 cm in cells of 0.7 cm: 14 whole cells and a rim.
+        let cfg = cells(14, 0.7);
         let mut ev = Events::default();
         // Particles all over a 10 x 10 cm image, three energies, a bit of
         // everything in every cell - and cells that do not divide the
@@ -644,7 +784,7 @@ mod tests {
         for e in [300.0, 299.99997, 300.00003, 150.0, 300.0, 150.4, 151.2] {
             push(&mut ev, e, 0.0, 0.0, (0.0, 0.0), 1.0);
         }
-        let l = layers(&ev, &all(&ev)).unwrap();
+        let l = layers(&ev.view(), &all(&ev)).unwrap();
         // In the order they first appear. 299.99997 is the 300 MeV beam as
         // a simulation writes it; 151.2 MeV is another beam than 150.
         assert_eq!(l.len(), 3);

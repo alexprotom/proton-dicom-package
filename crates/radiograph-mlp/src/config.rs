@@ -3,10 +3,13 @@
 //! `radiograph-mlp.md` is compiled in and serves as the built-in defaults; a
 //! user file only needs to contain the keys it wants to change.
 
-use crate::physics;
 use pdp_core::config::{Format, finite};
 pub use pdp_core::config::{PatientCfg, RtGeometryCfg, StudyCfg, Unit};
-use serde::{Deserialize, Serialize};
+// The sections radiograph-mlp reads a scan with, shared with pct-recon.
+pub use pdp_core::cuts::CutsCfg;
+use pdp_core::physics;
+pub use pdp_core::tracker::{BeamCfg, InputCfg, TrackerCfg, geometry_markdown};
+use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 /// The default configuration, a Markdown document (also written by
@@ -45,46 +48,6 @@ pub struct Config {
     pub geometry: RtGeometryCfg,
     pub patient: PatientCfg,
     pub study: StudyCfg,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct InputCfg {
-    pub ntuple: String,
-    pub energy_column: String,
-    pub upstream_x_column: String,
-    pub upstream_y_column: String,
-    pub downstream_x_column: String,
-    pub downstream_y_column: String,
-    pub wepl_column: String,
-    pub chi2_column: String,
-    pub time_column: String,
-}
-
-/// Beam source and trackers: the content of the macros' `Geometry.txt`.
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct TrackerCfg {
-    /// A Geometry.md or Geometry.txt whose numbers replace the ones here;
-    /// relative to the folder of the configuration file. Empty: none.
-    pub geometry_file: String,
-    pub source_distance_x_cm: f64,
-    pub source_distance_y_cm: f64,
-    pub upstream_z_cm: f64,
-    pub downstream_z_cm: f64,
-    pub upstream_xy_gap_cm: f64,
-    pub downstream_xy_gap_cm: f64,
-    pub upstream_offset_cm: [f64; 2],
-    pub downstream_offset_cm: [f64; 2],
-    pub fiber_width_cm: f64,
-    pub channels: u32,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BeamCfg {
-    pub rest_energy_mev: f64,
-    pub upstream_range_loss_cm: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -135,11 +98,20 @@ impl ProjectionsCfg {
         self.step_deg > 0.0
     }
 
+    /// The turn of the object the projections are cut out of.
+    fn turn(&self) -> pdp_core::tracker::Turn {
+        pdp_core::tracker::Turn {
+            step_deg: self.step_deg,
+            deg_per_time: self.deg_per_time,
+            start_deg: self.start_deg,
+        }
+    }
+
     /// Number of angle bins in a turn, as the macro counts them: a step
     /// that does not divide 360 degrees leaves the rest of the turn out.
     pub fn bins(&self) -> usize {
         if self.enabled() {
-            ((360.0 + 1e-3) / self.step_deg).floor() as usize
+            self.turn().bins()
         } else {
             1
         }
@@ -151,34 +123,14 @@ impl ProjectionsCfg {
         if !self.enabled() {
             return Some(0);
         }
-        let mut angle = (t * self.deg_per_time - self.start_deg).rem_euclid(360.0);
-        // A turn that ends a hair below 360 is the start of the next.
-        if 360.0 - angle < 1e-9 {
-            angle = 0.0;
-        }
-        // The same hair upwards: an angle that is a multiple of the step,
-        // as computed, belongs to the bin that starts there.
-        let bin = (angle / self.step_deg + 1e-9).floor();
-        (bin >= 0.0 && (bin as usize) < self.bins()).then_some(bin as u16)
+        let turn = self.turn();
+        turn.bin(turn.angle(t))
     }
 
     /// Angle at the start of bin `bin`, degrees.
     pub fn angle_of(&self, bin: u16) -> f64 {
         f64::from(bin) * self.step_deg
     }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CutsCfg {
-    pub chi2_max: f64,
-    pub wepl_range_cm: Vec<f64>,
-    pub sigma: f64,
-    pub cell_size_cm: f64,
-    pub energy_layers: bool,
-    pub min_residual_range_cm: f64,
-    pub max_residual_range_cm: f64,
-    pub min_events: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -244,31 +196,9 @@ impl Config {
     /// `nan` and `inf`, and a geometry that divides by zero would not fail -
     /// it would put the particles somewhere.
     pub fn validate(&self) -> Result<(), String> {
-        let i = &self.input;
-        for (name, value) in [
-            ("input.ntuple", &i.ntuple),
-            ("input.energy_column", &i.energy_column),
-            ("input.upstream_x_column", &i.upstream_x_column),
-            ("input.upstream_y_column", &i.upstream_y_column),
-            ("input.downstream_x_column", &i.downstream_x_column),
-            ("input.downstream_y_column", &i.downstream_y_column),
-            ("input.wepl_column", &i.wepl_column),
-            ("input.chi2_column", &i.chi2_column),
-            ("input.time_column", &i.time_column),
-        ] {
-            if value.is_empty() {
-                return Err(format!("{name} must not be empty"));
-            }
-        }
+        self.input.validate()?;
         self.tracker.validate()?;
-
-        let b = &self.beam;
-        if !b.rest_energy_mev.is_finite() || b.rest_energy_mev <= 0.0 {
-            return Err("beam.rest_energy_mev must be > 0".into());
-        }
-        if !b.upstream_range_loss_cm.is_finite() || b.upstream_range_loss_cm < 0.0 {
-            return Err("beam.upstream_range_loss_cm must be 0 or more".into());
-        }
+        self.beam.validate()?;
 
         let r = &self.reconstruction;
         if !(1..=65535).contains(&r.columns) || !(1..=65535).contains(&r.rows) {
@@ -319,36 +249,12 @@ impl Config {
             }
         }
 
-        let c = &self.cuts;
-        finite("cuts.chi2_max", &[c.chi2_max])?;
-        finite("cuts.wepl_range_cm", &c.wepl_range_cm)?;
-        match c.wepl_range_cm[..] {
-            [] => {}
-            [low, high] if low < high => {}
-            _ => return Err("cuts.wepl_range_cm must be [] or [low, high] with low < high".into()),
-        }
-        if !c.sigma.is_finite() || c.sigma < 0.0 {
-            return Err("cuts.sigma must be 0 (no cut) or more".into());
-        }
-        if !c.cell_size_cm.is_finite() || c.cell_size_cm <= 0.0 {
-            return Err("cuts.cell_size_cm must be > 0".into());
-        }
+        self.cuts.validate()?;
         let (nx, ny) = self.cut_cells();
         if nx.saturating_mul(ny) > MAX_CELLS {
             return Err(format!(
                 "cuts.cell_size_cm is too small for this image: more than {MAX_CELLS} cells"
             ));
-        }
-        if !c.min_residual_range_cm.is_finite()
-            || !c.max_residual_range_cm.is_finite()
-            || c.min_residual_range_cm < 0.0
-            || c.max_residual_range_cm < c.min_residual_range_cm
-        {
-            return Err(
-                "cuts.min_residual_range_cm must be 0 or more and not above \
-                 cuts.max_residual_range_cm"
-                    .into(),
-            );
         }
 
         let im = &self.image;
@@ -400,279 +306,15 @@ impl Config {
 
     /// What the path calculation needs of the configuration.
     pub fn setup(&self) -> physics::Setup {
-        let t = &self.tracker;
-        physics::Setup {
-            source_x: t.source_distance_x_cm,
-            source_y: t.source_distance_y_cm,
-            upstream_zx: t.upstream_z_cm - 0.5 * t.upstream_xy_gap_cm,
-            upstream_zy: t.upstream_z_cm + 0.5 * t.upstream_xy_gap_cm,
-            downstream_zx: t.downstream_z_cm - 0.5 * t.downstream_xy_gap_cm,
-            downstream_zy: t.downstream_z_cm + 0.5 * t.downstream_xy_gap_cm,
-            rest_energy: self.beam.rest_energy_mev,
-            plane: self.reconstruction.plane_cm,
-            object_centre: self.reconstruction.object_centre_cm,
-        }
-    }
-}
-
-impl TrackerCfg {
-    /// The numbers of a geometry file laid over these: a Geometry.md
-    /// (Markdown, the `[tracker]` keys) or a Geometry.txt of the macros.
-    pub fn with_geometry_file(&self, path: &Path) -> Result<TrackerCfg, String> {
-        if Format::of(path) == Format::Toml {
-            return self.with_geometry_txt(path);
-        }
-        let mut file = pdp_core::config::read(path)?;
-        let at = |e: String| format!("{}: {e}", path.display());
-        let tracker = match file.remove("tracker") {
-            Some(toml::Value::Table(t)) => t,
-            _ => {
-                return Err(at(
-                    "no [tracker] section (a heading '## [tracker]' and a table)".into(),
-                ));
-            }
-        };
-        if let Some(other) = file.keys().next() {
-            return Err(at(format!(
-                "[{other}]: a geometry file holds the [tracker] section only"
-            )));
-        }
-        if tracker.contains_key("geometry_file") {
-            return Err(at(
-                "a geometry file cannot name another geometry file".into()
-            ));
-        }
-        let mut merged = match toml::Value::try_from(self) {
-            Ok(toml::Value::Table(t)) => t,
-            _ => unreachable!("the tracker section is a table"),
-        };
-        pdp_core::config::merge(&mut merged, tracker);
-        toml::Value::Table(merged)
-            .try_into()
-            .map_err(|e: toml::de::Error| at(e.to_string()))
+        let r = &self.reconstruction;
+        pdp_core::tracker::setup(&self.tracker, &self.beam, r.plane_cm, r.object_centre_cm)
     }
 
-    fn validate(&self) -> Result<(), String> {
-        let numbers: [(&str, &[f64]); 9] = [
-            ("tracker.source_distance_x_cm", &[self.source_distance_x_cm]),
-            ("tracker.source_distance_y_cm", &[self.source_distance_y_cm]),
-            ("tracker.upstream_z_cm", &[self.upstream_z_cm]),
-            ("tracker.downstream_z_cm", &[self.downstream_z_cm]),
-            ("tracker.upstream_xy_gap_cm", &[self.upstream_xy_gap_cm]),
-            ("tracker.downstream_xy_gap_cm", &[self.downstream_xy_gap_cm]),
-            ("tracker.upstream_offset_cm", &self.upstream_offset_cm),
-            ("tracker.downstream_offset_cm", &self.downstream_offset_cm),
-            ("tracker.fiber_width_cm", &[self.fiber_width_cm]),
-        ];
-        for (name, values) in numbers {
-            finite(name, values)?;
-        }
-        if self.fiber_width_cm <= 0.0 {
-            return Err("tracker.fiber_width_cm must be > 0".into());
-        }
-        if self.channels == 0 {
-            return Err("tracker.channels must be at least 1".into());
-        }
-        // The order along the beam: source, upstream tracker, downstream
-        // tracker - for the x layers and for the y layers. Anything else
-        // divides by zero or turns a direction around.
-        let half_u = 0.5 * self.upstream_xy_gap_cm.abs();
-        let half_d = 0.5 * self.downstream_xy_gap_cm.abs();
-        let nearest_source = self.source_distance_x_cm.min(self.source_distance_y_cm);
-        if nearest_source + self.upstream_z_cm - half_u <= 0.0 {
-            return Err(
-                "tracker: the upstream tracker (upstream_z_cm) must be downstream of the \
-                 beam source (source_distance_x_cm, source_distance_y_cm before the isocentre)"
-                    .into(),
-            );
-        }
-        if self.downstream_z_cm - half_d <= self.upstream_z_cm + half_u {
-            return Err(
-                "tracker.downstream_z_cm must be larger than tracker.upstream_z_cm, by more \
-                 than the gaps between the x and y layers"
-                    .into(),
-            );
-        }
-        Ok(())
+    /// The cells of the cuts: as many whole cells as fit into the image.
+    pub fn cut_grid(&self) -> pdp_core::cuts::CutGrid {
+        let (nx, ny) = self.cut_cells();
+        pdp_core::cuts::CutGrid::new(nx, ny, self.cuts.cell_size_cm)
     }
-
-    /// Position of the middle of a channel, before the offset of its tracker.
-    pub fn channel_position(&self, channel: f64) -> f64 {
-        (channel - 0.5 * (f64::from(self.channels) - 1.0)) * 0.5 * self.fiber_width_cm
-    }
-
-    /// Read a `Geometry.txt` of the reconstruction macros: eleven lines of
-    /// `value unit`, multiplied, in the order of `Get_Geometry.C`. The
-    /// number of channels is not in that file and stays as it is.
-    pub fn with_geometry_txt(&self, path: &Path) -> Result<TrackerCfg, String> {
-        const NAMES: [&str; 11] = [
-            "source distance x",
-            "source distance y",
-            "upstream tracker z",
-            "downstream tracker z",
-            "upstream x-y gap",
-            "downstream x-y gap",
-            "upstream offset x",
-            "upstream offset y",
-            "downstream offset x",
-            "downstream offset y",
-            "fibre width",
-        ];
-        // Eleven short lines: anything large is not a geometry file, and is
-        // not read into memory to find that out.
-        let size = std::fs::metadata(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?
-            .len();
-        if size > 64 * 1024 {
-            return Err(format!(
-                "{}: {size} bytes is too large for a Geometry.txt (eleven lines of 'value unit')",
-                path.display()
-            ));
-        }
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut numbers = Vec::new();
-        for word in text.split_whitespace() {
-            let v: f64 = word
-                .parse()
-                .ok()
-                .filter(|v: &f64| v.is_finite())
-                .ok_or_else(|| format!("{}: '{word}' is not a number", path.display()))?;
-            numbers.push(v);
-        }
-        if numbers.len() != 2 * NAMES.len() {
-            return Err(format!(
-                "{}: {} numbers, but a Geometry.txt has {} lines of 'value unit' ({})",
-                path.display(),
-                numbers.len(),
-                NAMES.len(),
-                NAMES.join(", ")
-            ));
-        }
-        let v: Vec<f64> = numbers.chunks_exact(2).map(|p| p[0] * p[1]).collect();
-        Ok(TrackerCfg {
-            geometry_file: self.geometry_file.clone(),
-            source_distance_x_cm: v[0],
-            source_distance_y_cm: v[1],
-            upstream_z_cm: v[2],
-            downstream_z_cm: v[3],
-            upstream_xy_gap_cm: v[4],
-            downstream_xy_gap_cm: v[5],
-            upstream_offset_cm: [v[6], v[7]],
-            downstream_offset_cm: [v[8], v[9]],
-            fiber_width_cm: v[10],
-            channels: self.channels,
-        })
-    }
-}
-
-/// A number for a configuration file: the shortest text that reads back
-/// as the number, after the last binary digits of a multiplication such as
-/// `1.01 x 0.1` are rounded away.
-fn number(v: f64) -> String {
-    let rounded: f64 = format!("{v:.10}").parse().unwrap_or(v);
-    let text = format!("{rounded}");
-    if text.contains(['.', 'e', 'E']) || !rounded.is_finite() {
-        text
-    } else {
-        format!("{text}.0")
-    }
-}
-
-/// `t` as a Geometry.md: the `[tracker]` numbers in a Markdown table, in the
-/// order of the lines of a Geometry.txt. `source` says where they come from.
-pub fn geometry_markdown(t: &TrackerCfg, source: &str) -> String {
-    let rows: [(&str, &str, String, &str); 11] = [
-        (
-            "1",
-            "source_distance_x_cm",
-            number(t.source_distance_x_cm),
-            "distance of the virtual source of the horizontal (x) scanning magnet from the isocentre",
-        ),
-        (
-            "2",
-            "source_distance_y_cm",
-            number(t.source_distance_y_cm),
-            "distance of the virtual source of the vertical (y) scanning magnet from the isocentre",
-        ),
-        (
-            "3",
-            "upstream_z_cm",
-            number(t.upstream_z_cm),
-            "z of the tracker in front of the object",
-        ),
-        (
-            "4",
-            "downstream_z_cm",
-            number(t.downstream_z_cm),
-            "z of the tracker behind the object",
-        ),
-        (
-            "5",
-            "upstream_xy_gap_cm",
-            number(t.upstream_xy_gap_cm),
-            "z of the y layer minus z of the x layer, upstream tracker",
-        ),
-        (
-            "6",
-            "downstream_xy_gap_cm",
-            number(t.downstream_xy_gap_cm),
-            "z of the y layer minus z of the x layer, downstream tracker",
-        ),
-        (
-            "7, 8",
-            "upstream_offset_cm",
-            format!(
-                "[{}, {}]",
-                number(t.upstream_offset_cm[0]),
-                number(t.upstream_offset_cm[1])
-            ),
-            "position [x, y] of the centre of the upstream tracker",
-        ),
-        (
-            "9, 10",
-            "downstream_offset_cm",
-            format!(
-                "[{}, {}]",
-                number(t.downstream_offset_cm[0]),
-                number(t.downstream_offset_cm[1])
-            ),
-            "position [x, y] of the centre of the downstream tracker",
-        ),
-        (
-            "11",
-            "fiber_width_cm",
-            number(t.fiber_width_cm),
-            "width of a fibre; a channel is half a fibre",
-        ),
-        (
-            "",
-            "channels",
-            t.channels.to_string(),
-            "channels of a tracker layer (not in a Geometry.txt)",
-        ),
-        ("", "", String::new(), ""),
-    ];
-    let mut out = format!(
-        "# Geometry\n\n\
-         Beam source and trackers for `radiograph-mlp`, from {source}.\n\n\
-         Lengths in cm. z runs along the beam, 0 at the isocentre. A hit is at\n\
-         `(channel - (channels - 1) / 2) x fiber_width_cm / 2 + offset`.\n\n\
-         Use it with `radiograph-mlp --geometry Geometry.md`, or name it in the\n\
-         configuration: `geometry_file = \"Geometry.md\"` in its `[tracker]` table.\n\
-         Only the `value` column is read; change the numbers there.\n\n\
-         **These numbers decide where the particles land.** A wrong offset moves or\n\
-         smears the image and it still looks like a radiograph.\n\n\
-         ## [tracker]\n\n\
-         | Geometry.txt line | key | value | unit | meaning |\n\
-         |---|---|---|---|---|\n"
-    );
-    for (line, key, value, meaning) in rows.iter().filter(|r| !r.1.is_empty()) {
-        let unit = if key.ends_with("_cm") { "cm" } else { "" };
-        out.push_str(&format!(
-            "| {line} | `{key}` | {value} | {unit} | {meaning} |\n"
-        ));
-    }
-    out
 }
 
 #[cfg(test)]
@@ -839,7 +481,7 @@ mod tests {
             "660.0 1\n730.0 1\n-29.0 1\n29.0 1\n-8 0.1\n-2 0.1\n-1.1 1\n0.5 1\n+0.7 1\n0.3 1\n1.01 0.1",
         );
         let from_txt = base.with_geometry_txt(&txt).unwrap();
-        let md_text = geometry_markdown(&from_txt, "`Geometry.txt`");
+        let md_text = geometry_markdown(&from_txt, "`Geometry.txt`", "radiograph-mlp");
         assert!(
             md_text.contains("| 11 | `fiber_width_cm` | 0.101 | cm |"),
             "{md_text}"
@@ -926,17 +568,8 @@ mod tests {
     }
 
     #[test]
-    fn numbers_are_written_as_they_were_meant() {
-        assert_eq!(number(1.01 * 0.1), "0.101");
-        assert_eq!(number(-8.0 * 0.1), "-0.8");
-        assert_eq!(number(660.0), "660.0");
-        assert_eq!(number(-0.15), "-0.15");
-        assert_eq!(number(0.0), "0.0");
-    }
-
-    #[test]
     fn a_partial_file_overrides_only_its_keys() {
-        let cfg = load("partial.toml", "[reconstruction]\ncolumns = 120\n").unwrap();
+        let cfg = load("partial-columns.toml", "[reconstruction]\ncolumns = 120\n").unwrap();
         assert_eq!(cfg.reconstruction.columns, 120);
         assert_eq!(cfg.reconstruction.rows, 400);
         assert_eq!(cfg.tracker.fiber_width_cm, 0.101);

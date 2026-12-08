@@ -1,5 +1,6 @@
-//! A reconstructed proton CT volume: read from the ROOT ntuple of the
-//! reconstruction, then cut into the slices of a DICOM series.
+//! A reconstructed proton CT volume, read from the ROOT ntuple of the
+//! reconstruction. `pdp_core::ctimage` cuts it into the slices of a DICOM
+//! series.
 //!
 //! The ntuple has one entry per voxel and iteration - the iteration, the
 //! voxel indices and the relative stopping power (RSP) - and before them
@@ -19,6 +20,7 @@
 //! in or shifted voxel would be invisible in the images.
 
 use crate::config::VolumeCfg;
+use pdp_core::ctimage;
 use pdp_core::rootfile::{Column, RootFile};
 use std::collections::BTreeMap;
 use std::io::{Read, Seek};
@@ -28,21 +30,13 @@ use std::path::Path;
 const MAX_VOXELS: u64 = 1 << 28;
 /// More iterations than this are not a reconstruction but a wrong column.
 const MAX_ITERATIONS: usize = 10_000;
-/// More slices than this are a mistyped thickness, not a series.
-const MAX_SLICES: usize = 10_000;
 /// Entries read at a time.
 const CHUNK: usize = 1 << 16;
-/// A slice boundary this close (in voxels) to a voxel boundary is on it.
-const SNAP: f64 = 1e-9;
 
 pub struct Volume {
-    /// Voxels along X, Y, Z.
-    pub dims: [usize; 3],
-    pub voxel_mm: f64,
-    /// Lower edge of the grid, the same on all three axes.
-    pub edge_mm: f64,
-    /// RSP, indexed `(x * ny + y) * nz + z`.
-    pub data: Vec<f32>,
+    /// The grid and the RSP of the chosen iteration. The macros' grid has
+    /// one lower edge for all three axes.
+    pub grid: ctimage::Volume,
     pub entries: u64,
     /// First and last iteration in the file.
     pub iterations: (i64, i64),
@@ -236,195 +230,22 @@ pub fn read_volume_from<R: Read + Seek>(
     debug_assert!(filled.iter().all(|f| *f));
 
     Ok(Volume {
-        dims,
-        voxel_mm,
-        edge_mm,
-        data,
+        grid: ctimage::Volume {
+            dims,
+            voxel_mm,
+            edge_mm: [edge_mm; 3],
+            data,
+        },
         entries: tree.entries,
         iterations,
         iteration,
     })
 }
 
-/// The volume as a stack of images, ready to be written.
-pub struct Slices {
-    pub rows: usize,
-    pub cols: usize,
-    pub count: usize,
-    pub thickness_mm: f64,
-    /// In-plane size of a pixel (the voxel size).
-    pub pixel_mm: f64,
-    /// Image Orientation (Patient): the direction along a row (increasing
-    /// column), then along a column (increasing row).
-    pub orientation: [f64; 6],
-    /// Image Position (Patient) of each slice: centre of its first pixel.
-    pub positions: Vec<[f64; 3]>,
-    /// RSP, slice after slice, row after row.
-    pub data: Vec<f32>,
-    /// Length at the far end of the slice axis that did not fill a slice.
-    pub leftover_mm: f64,
-}
-
-/// The native slices that one slice averages, each with its weight.
-type Slab = Vec<(usize, f64)>;
-
-/// For each slice, the native slices it averages and their weights (which
-/// add up to 1), and the length that is left over at the far end.
-///
-/// A slice is the mean of the volume over its thickness: a native slice
-/// counts by the part of it that lies inside. That is exact for any
-/// thickness - 2 mm voxels cut into 3 mm slices take 2/3 of one voxel and
-/// 1/3 of the next - and invents nothing: thinner slices than the voxels
-/// repeat values, they do not interpolate.
-fn slabs(n: usize, voxel_mm: f64, thickness_mm: f64) -> Result<(Vec<Slab>, f64), String> {
-    // In units of one voxel.
-    let t = thickness_mm / voxel_mm;
-    let length = n as f64;
-    if !(t.is_finite() && t > 0.0) {
-        return Err(format!(
-            "a slice thickness of {thickness_mm} mm is not usable"
-        ));
-    }
-    let count = length / t + SNAP;
-    if count < 1.0 {
-        return Err(format!(
-            "a slice thickness of {thickness_mm} mm is more than the volume has along the \
-             slice axis ({} mm)",
-            length * voxel_mm
-        ));
-    }
-    if count > MAX_SLICES as f64 {
-        return Err(format!(
-            "a slice thickness of {thickness_mm} mm would give {} slices (at most {MAX_SLICES})",
-            count.floor()
-        ));
-    }
-    let count = count.floor() as usize;
-    let snap = |b: f64| {
-        let r = b.round();
-        if (b - r).abs() < SNAP { r } else { b }
-    };
-    let mut weights = Vec::with_capacity(count);
-    for k in 0..count {
-        let lo = snap(k as f64 * t);
-        let hi = snap((k + 1) as f64 * t).min(length);
-        let mut w = Vec::new();
-        let mut j = lo.floor() as usize;
-        while (j as f64) < hi && j < n {
-            let part = hi.min((j + 1) as f64) - lo.max(j as f64);
-            if part > 0.0 {
-                w.push((j, part));
-            }
-            j += 1;
-        }
-        let total: f64 = w.iter().map(|(_, p)| p).sum();
-        for (_, p) in &mut w {
-            *p /= total;
-        }
-        weights.push(w);
-    }
-    let leftover = snap(length - count as f64 * t).max(0.0) * voxel_mm;
-    Ok((weights, leftover))
-}
-
-/// The grid axis that lies along `target` (a unit vector in the patient),
-/// and whether it runs the other way.
-fn axis_along(dirs: &[[f64; 3]; 3], target: [f64; 3]) -> (usize, bool) {
-    for (a, d) in dirs.iter().enumerate() {
-        let dot: f64 = (0..3).map(|i| d[i] * target[i]).sum();
-        if dot.abs() > 0.5 {
-            return (a, dot < 0.0);
-        }
-    }
-    unreachable!("the three grid axes lie on the three patient axes")
-}
-
-/// Cut the volume into slices of `thickness_mm` along the configured axis
-/// and lay each one out the way its plane is conventionally shown:
-///
-/// * transverse (slices along head-feet): patient's left on the right of
-///   the image, posterior at the bottom;
-/// * coronal (slices along front-back): left on the right, feet at the bottom;
-/// * sagittal (slices along left-right): posterior on the right, feet at
-///   the bottom.
-pub fn slice(vol: &Volume, cfg: &VolumeCfg, thickness_mm: f64) -> Result<Slices, String> {
-    let dirs = cfg.patient_axes.map(|d| d.vector());
-    let normal_axis = cfg.slice_axis.index();
-    let (across, down) = match cfg.patient_axes[normal_axis].patient_axis() {
-        2 => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-        1 => ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
-        _ => ([0.0, 1.0, 0.0], [0.0, 0.0, -1.0]),
-    };
-    let (col_axis, col_reversed) = axis_along(&dirs, across);
-    let (row_axis, row_reversed) = axis_along(&dirs, down);
-    let cols = vol.dims[col_axis];
-    let rows = vol.dims[row_axis];
-
-    let thickness_mm = if thickness_mm == 0.0 {
-        vol.voxel_mm
-    } else {
-        thickness_mm
-    };
-    let (weights, leftover_mm) = slabs(vol.dims[normal_axis], vol.voxel_mm, thickness_mm)?;
-    let count = weights.len();
-
-    // Voxel index along an in-plane axis for a pixel index.
-    let pick = |i: usize, n: usize, reversed: bool| if reversed { n - 1 - i } else { i };
-    let [_, ny, nz] = vol.dims;
-    let mut data = Vec::with_capacity(count * rows * cols);
-    let mut voxel = [0usize; 3];
-    for w in &weights {
-        for r in 0..rows {
-            voxel[row_axis] = pick(r, rows, row_reversed);
-            for c in 0..cols {
-                voxel[col_axis] = pick(c, cols, col_reversed);
-                let mut sum = 0.0f64;
-                for (j, part) in w {
-                    voxel[normal_axis] = *j;
-                    let k = (voxel[0] * ny + voxel[1]) * nz + voxel[2];
-                    sum += part * f64::from(vol.data[k]);
-                }
-                data.push(sum as f32);
-            }
-        }
-    }
-
-    // Centre of the first pixel (row 0, column 0) of each slice: along the
-    // in-plane axes the centre of a voxel, along the slice axis the middle
-    // of the slice.
-    let centre = |i: usize| vol.edge_mm + (i as f64 + 0.5) * vol.voxel_mm;
-    let mut positions = Vec::with_capacity(count);
-    for k in 0..count {
-        let mut along = [0.0; 3];
-        along[col_axis] = centre(pick(0, cols, col_reversed));
-        along[row_axis] = centre(pick(0, rows, row_reversed));
-        along[normal_axis] = vol.edge_mm + (k as f64 + 0.5) * thickness_mm;
-        let mut p = [0.0; 3];
-        for (a, d) in dirs.iter().enumerate() {
-            for i in 0..3 {
-                p[i] += d[i] * along[a];
-            }
-        }
-        positions.push(p);
-    }
-
-    Ok(Slices {
-        rows,
-        cols,
-        count,
-        thickness_mm,
-        pixel_mm: vol.voxel_mm,
-        orientation: [across[0], across[1], across[2], down[0], down[1], down[2]],
-        positions,
-        data,
-        leftover_mm,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Axis, Config, Direction, Unit};
+    use crate::config::{Config, Unit};
     use std::io::Cursor;
 
     const FLUSHED: &[u8] = include_bytes!("../tests/data/rsp-4x3x5.root");
@@ -434,44 +255,22 @@ mod tests {
         read_volume_from(&mut file, cfg, iteration)
     }
 
-    /// A volume whose value tells the voxel: 100 x + 10 y + z.
-    fn labelled(dims: [usize; 3]) -> Volume {
-        let [nx, ny, nz] = dims;
-        let mut data = Vec::new();
-        for x in 0..nx {
-            for y in 0..ny {
-                for z in 0..nz {
-                    data.push((100 * x + 10 * y + z) as f32);
-                }
-            }
-        }
-        Volume {
-            dims,
-            voxel_mm: 2.0,
-            edge_mm: -4.0,
-            data,
-            entries: 0,
-            iterations: (0, 0),
-            iteration: 0,
-        }
-    }
-
     #[test]
     fn reads_the_last_iteration_and_the_grid_from_the_header_entry() {
         let cfg = Config::default_config().volume;
         let vol = fixture(&cfg, None).unwrap();
-        assert_eq!(vol.dims, [4, 3, 5]);
+        assert_eq!(vol.grid.dims, [4, 3, 5]);
         // 0.2 cm and -0.4 cm, as decimal numbers and not as the Float_t
         // nearest to them.
-        assert_eq!(vol.voxel_mm, 2.0);
-        assert_eq!(vol.edge_mm, -4.0);
+        assert_eq!(vol.grid.voxel_mm, 2.0);
+        assert_eq!(vol.grid.edge_mm, [-4.0; 3]);
         assert_eq!((vol.iterations, vol.iteration), ((0, 2), 2));
         assert_eq!(vol.entries, 181);
         for x in 0..4 {
             for y in 0..3 {
                 for z in 0..5 {
                     let expected = (f64::from(100 * x + 10 * y + z) / 1000.0 - 0.2) as f32;
-                    assert_eq!(vol.data[((x * 3 + y) * 5 + z) as usize], expected);
+                    assert_eq!(vol.grid.data[((x * 3 + y) * 5 + z) as usize], expected);
                 }
             }
         }
@@ -482,11 +281,12 @@ mod tests {
         let cfg = Config::default_config().volume;
         let vol = fixture(&cfg, Some(1)).unwrap();
         assert_eq!(vol.iteration, 1);
-        assert_eq!(vol.data[0], 2.0);
-        assert_eq!(vol.data[59], 2.324);
+        assert_eq!(vol.grid.data[0], 2.0);
+        assert_eq!(vol.grid.data[59], 2.324);
         assert!(
             fixture(&cfg, Some(0))
                 .unwrap()
+                .grid
                 .data
                 .iter()
                 .all(|v| *v == 0.0)
@@ -503,7 +303,7 @@ mod tests {
         let mut cfg = Config::default_config().volume;
         cfg.length_unit = Unit::Mm;
         let vol = fixture(&cfg, None).unwrap();
-        assert_eq!((vol.voxel_mm, vol.edge_mm), (0.2, -0.4));
+        assert_eq!((vol.grid.voxel_mm, vol.grid.edge_mm), (0.2, [-0.4; 3]));
     }
 
     #[test]
@@ -528,7 +328,7 @@ mod tests {
         cfg.x_column = "Y".into();
         cfg.y_column = "X".into();
         let vol = fixture(&cfg, None).unwrap();
-        assert_eq!(vol.dims, [3, 4, 5]);
+        assert_eq!(vol.grid.dims, [3, 4, 5]);
 
         // The RSP as an index: 0.2 voxels.
         let mut cfg = base.clone();
@@ -541,218 +341,5 @@ mod tests {
         cfg.iteration_column = "RSP".into();
         let err = fixture(&cfg, None).err().unwrap();
         assert!(err.contains("is not an iteration number"), "{err}");
-    }
-
-    #[test]
-    fn the_native_thickness_copies_the_voxels() {
-        let (w, left) = slabs(150, 2.0, 2.0).unwrap();
-        assert_eq!(w.len(), 150);
-        assert!(w.iter().enumerate().all(|(k, w)| w == &[(k, 1.0)]));
-        assert_eq!(left, 0.0);
-        // Also when the voxel size is not a binary fraction.
-        let (w, left) = slabs(7, 0.3, 0.3).unwrap();
-        assert!(w.iter().enumerate().all(|(k, w)| w == &[(k, 1.0)]));
-        assert_eq!(left, 0.0);
-    }
-
-    #[test]
-    fn thicker_slices_average_by_overlap() {
-        // Twice the voxel: two halves.
-        let (w, left) = slabs(150, 2.0, 4.0).unwrap();
-        assert_eq!(w.len(), 75);
-        assert_eq!(w[3], [(6, 0.5), (7, 0.5)]);
-        assert_eq!(left, 0.0);
-
-        // 2 mm voxels in 3 mm slices: 2/3 + 1/3, then 1/3 + 2/3.
-        let (w, left) = slabs(150, 2.0, 3.0).unwrap();
-        assert_eq!(w.len(), 100);
-        let close = |a: &[(usize, f64)], b: &[(usize, f64)]| {
-            a.len() == b.len()
-                && a.iter()
-                    .zip(b)
-                    .all(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() < 1e-12)
-        };
-        assert!(
-            close(&w[0], &[(0, 2.0 / 3.0), (1, 1.0 / 3.0)]),
-            "{:?}",
-            w[0]
-        );
-        assert!(
-            close(&w[1], &[(1, 1.0 / 3.0), (2, 2.0 / 3.0)]),
-            "{:?}",
-            w[1]
-        );
-        assert!(close(&w[99], &[(148, 1.0 / 3.0), (149, 2.0 / 3.0)]));
-        assert_eq!(left, 0.0);
-        for w in &w {
-            assert!((w.iter().map(|(_, p)| p).sum::<f64>() - 1.0).abs() < 1e-12);
-        }
-
-        // What does not fill a slice is left over, not squeezed in.
-        let (w, left) = slabs(3, 2.0, 4.0).unwrap();
-        assert_eq!(w, [vec![(0, 0.5), (1, 0.5)]]);
-        assert_eq!(left, 2.0);
-        let (w, left) = slabs(150, 2.0, 7.0).unwrap();
-        assert_eq!(w.len(), 42);
-        assert!((left - 6.0).abs() < 1e-9, "{left}");
-    }
-
-    #[test]
-    fn thinner_slices_repeat_voxels() {
-        let (w, left) = slabs(3, 2.0, 1.0).unwrap();
-        assert_eq!(
-            w,
-            [0, 0, 1, 1, 2, 2].map(|j| vec![(j, 1.0)]),
-            "no interpolation"
-        );
-        assert_eq!(left, 0.0);
-    }
-
-    #[test]
-    fn an_impossible_thickness_is_refused() {
-        assert!(
-            slabs(3, 2.0, 6.5)
-                .unwrap_err()
-                .contains("more than the volume")
-        );
-        assert!(slabs(150, 2.0, 0.01).unwrap_err().contains("30000 slices"));
-        assert!(slabs(3, 2.0, f64::NAN).is_err());
-        assert!(slabs(3, 2.0, -2.0).is_err());
-        // All of the volume in one slice is fine.
-        assert_eq!(slabs(3, 2.0, 6.0).unwrap().0.len(), 1);
-    }
-
-    #[test]
-    fn the_default_layout_is_a_transverse_image_seen_from_the_feet() {
-        // X to the left, Y to the head, Z to the back; slices along Y.
-        let cfg = Config::default_config().volume;
-        let s = slice(&labelled([4, 3, 5]), &cfg, 0.0).unwrap();
-        assert_eq!((s.cols, s.rows, s.count), (4, 5, 3));
-        assert_eq!(s.orientation, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
-        assert_eq!((s.thickness_mm, s.pixel_mm, s.leftover_mm), (2.0, 2.0, 0.0));
-        for k in 0..3 {
-            for r in 0..5 {
-                for c in 0..4 {
-                    // Columns are x, rows are z (the front, z = 0, on top),
-                    // slices are y.
-                    let expected = (100 * c + 10 * k + r) as f32;
-                    assert_eq!(s.data[(k * 5 + r) * 4 + c], expected, "{k} {r} {c}");
-                }
-            }
-        }
-        // First pixel: x = 0 and z = 0, both 3 mm on the negative side;
-        // slices from y = -3 mm upwards.
-        assert_eq!(
-            s.positions,
-            [[-3.0, -3.0, -3.0], [-3.0, -3.0, -1.0], [-3.0, -3.0, 1.0]]
-        );
-    }
-
-    #[test]
-    fn a_grid_with_z_to_the_front_is_turned_to_the_same_view() {
-        // The IEC patient system: the front is the highest z, and still on top.
-        let mut cfg = Config::default_config().volume;
-        cfg.patient_axes = [Direction::L, Direction::S, Direction::A];
-        let s = slice(&labelled([4, 3, 5]), &cfg, 0.0).unwrap();
-        assert_eq!(s.orientation, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
-        assert_eq!(s.data[0], 4.0);
-        assert_eq!(s.data[4 * 4], 0.0);
-        // z = 4 is 5 mm to the front, which is -5 in DICOM.
-        assert_eq!(s.positions[0], [-3.0, -5.0, -3.0]);
-    }
-
-    #[test]
-    fn every_pixel_is_where_its_voxel_is_for_every_orientation() {
-        use Direction::*;
-        let vol = labelled([4, 3, 5]);
-        let mut cfg = Config::default_config().volume;
-        let mut checked = 0;
-        for lr in [L, R] {
-            for ap in [A, P] {
-                for si in [S, I] {
-                    for order in [
-                        [0, 1, 2],
-                        [0, 2, 1],
-                        [1, 0, 2],
-                        [1, 2, 0],
-                        [2, 0, 1],
-                        [2, 1, 0],
-                    ] {
-                        let on = [lr, ap, si];
-                        cfg.patient_axes = order.map(|i| on[i]);
-                        for axis in [Axis::X, Axis::Y, Axis::Z] {
-                            cfg.slice_axis = axis;
-                            check_geometry(&vol, &cfg);
-                            checked += 1;
-                        }
-                    }
-                }
-            }
-        }
-        assert_eq!(checked, 48 * 3);
-    }
-
-    /// The patient position DICOM gives a pixel - Image Position plus rows
-    /// and columns along Image Orientation - has to be the position of the
-    /// voxel the pixel value came from, computed from the grid alone.
-    fn check_geometry(vol: &Volume, cfg: &VolumeCfg) {
-        let what = format!("{:?} slices along {:?}", cfg.patient_axes, cfg.slice_axis);
-        let s = slice(vol, cfg, 0.0).unwrap();
-        let dirs = cfg.patient_axes.map(|d| d.vector());
-        let (across, down) = (&s.orientation[..3], &s.orientation[3..]);
-
-        // The conventional view of each plane.
-        match cfg.patient_axes[cfg.slice_axis.index()].patient_axis() {
-            2 => assert_eq!(s.orientation, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0], "{what}"),
-            1 => assert_eq!(s.orientation, [1.0, 0.0, 0.0, 0.0, 0.0, -1.0], "{what}"),
-            _ => assert_eq!(s.orientation, [0.0, 1.0, 0.0, 0.0, 0.0, -1.0], "{what}"),
-        }
-        assert_eq!(s.count * s.rows * s.cols, vol.data.len(), "{what}");
-
-        let mut seen = vec![false; vol.data.len()];
-        for k in 0..s.count {
-            for r in 0..s.rows {
-                for c in 0..s.cols {
-                    let label = s.data[(k * s.rows + r) * s.cols + c] as usize;
-                    let voxel = [label / 100, label / 10 % 10, label % 10];
-                    let n = (voxel[0] * vol.dims[1] + voxel[1]) * vol.dims[2] + voxel[2];
-                    assert!(!seen[n], "{what}: voxel {voxel:?} twice");
-                    seen[n] = true;
-                    for i in 0..3 {
-                        let dicom = s.positions[k][i]
-                            + c as f64 * s.pixel_mm * across[i]
-                            + r as f64 * s.pixel_mm * down[i];
-                        let grid: f64 = (0..3)
-                            .map(|a| {
-                                dirs[a][i] * (vol.edge_mm + (voxel[a] as f64 + 0.5) * vol.voxel_mm)
-                            })
-                            .sum();
-                        assert!(
-                            (dicom - grid).abs() < 1e-9,
-                            "{what}: voxel {voxel:?} at slice {k} row {r} column {c}: \
-                             {dicom} != {grid} on patient axis {i}"
-                        );
-                    }
-                }
-            }
-        }
-        assert!(seen.iter().all(|s| *s), "{what}");
-    }
-
-    #[test]
-    fn slices_can_be_cut_along_any_axis_and_averaged() {
-        let mut cfg = Config::default_config().volume;
-        cfg.slice_axis = Axis::Z;
-        // Slices along Z (front-back): a coronal view, x across, y up.
-        let s = slice(&labelled([4, 3, 5]), &cfg, 4.0).unwrap();
-        assert_eq!((s.cols, s.rows, s.count), (4, 3, 2));
-        assert_eq!(s.orientation, [1.0, 0.0, 0.0, 0.0, 0.0, -1.0]);
-        assert_eq!(s.leftover_mm, 2.0);
-        // z = 0 and 1 averaged: 0.5; the top row is the head, y = 2.
-        assert_eq!(s.data[0], 20.5);
-        assert_eq!(s.data[(3 + 2) * 4 + 3], 302.5);
-        // Middle of the slice: -4 + 2 mm along Z, which points to the back.
-        assert_eq!(s.positions[0], [-3.0, -2.0, 1.0]);
-        assert_eq!(s.positions[1], [-3.0, 2.0, 1.0]);
     }
 }

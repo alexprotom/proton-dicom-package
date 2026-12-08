@@ -13,7 +13,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
@@ -30,6 +30,11 @@ dicom-dictionary-std = "0.10"
 dicom-object = "0.10"
 # zlib, pure Rust: ROOT compresses its baskets with it.
 miniz_oxide = "0.8"
+# GPU compute for pct-recon: WebGPU in Rust (Direct3D 12, Vulkan, Metal),
+# so the GPU works without a vendor SDK on the machine.
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "0.4"
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "dx12", "vulkan", "metal"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
 uuid = { version = "1", features = ["v4"] }
