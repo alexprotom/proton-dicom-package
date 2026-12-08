@@ -13,7 +13,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
@@ -21,6 +21,8 @@ authors = ["Alexander Pryanichnikov"]
 repository = "https://github.com/alexprotom/proton-dicom-package"
 
 [workspace.dependencies]
+# What the tools share (ROOT reader, DICOM writers, common configuration).
+pdp-core = { path = "crates/pdp-core" }
 chrono = "0.4"
 clap = { version = "4", features = ["derive"] }
 dicom-core = "0.10"

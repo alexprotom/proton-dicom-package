@@ -17,6 +17,12 @@ description: |
     power) into DICOM CT Image series with a chosen slice thickness.
     Configured by a TOML file (units, pixel spacing, SAD/SID, angles,
     orientation, patient/study).
+  * radiograph-mlp - reconstructs a proton radiograph from the list of
+    measured particles that WEPLator writes (a ROOT ntuple): every particle
+    is placed where its most likely path crosses the image plane, after the
+    statistical and energy-layer cuts of the ROOT macro Radiograph_MLP.C.
+    Writes a DICOM RT Image and, on request, a PNG picture. Uses every
+    processor.
 
   The commands are proton-dicom-package.<tool>, for example
   `proton-dicom-package.prad-rti-gen --help`. A short name is one alias away:
@@ -44,6 +50,7 @@ parts:
     # added here and as an app below.
     rust-path:
       - crates/prad-rti-gen
+      - crates/radiograph-mlp
     override-pull: |
       craftctl default
       # The workspace version, read the same way as by the release workflow.
@@ -52,6 +59,11 @@ parts:
 apps:
   prad-rti-gen:
     command: bin/prad-rti-gen
+    plugs:
+      - home
+      - removable-media
+  radiograph-mlp:
+    command: bin/radiograph-mlp
     plugs:
       - home
       - removable-media

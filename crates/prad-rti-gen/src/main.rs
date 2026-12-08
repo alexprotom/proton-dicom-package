@@ -12,14 +12,13 @@
 
 mod config;
 mod ctimage;
-mod dicom;
 mod reader;
-mod rootfile;
 mod rtimage;
 mod volume;
 
 use clap::Parser;
 use config::Config;
+use pdp_core::dicom;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -64,116 +63,17 @@ struct Cli {
     force: bool,
 }
 
-/// Sort key that orders embedded numbers numerically:
-/// RG_Output_2 < RG_Output_10 (plain string order would put 10 first).
-fn natural_key(p: &Path) -> Vec<(String, u64)> {
-    let name = p.to_string_lossy().to_lowercase();
-    let mut key = Vec::new();
-    let mut text = String::new();
-    let mut digits = String::new();
-    for c in name.chars() {
-        if c.is_ascii_digit() {
-            digits.push(c);
-        } else {
-            if !digits.is_empty() {
-                key.push((
-                    std::mem::take(&mut text),
-                    digits.parse().unwrap_or(u64::MAX),
-                ));
-                digits.clear();
-            }
-            text.push(c);
-        }
-    }
-    let n = if digits.is_empty() {
-        0
-    } else {
-        digits.parse().unwrap_or(u64::MAX)
-    };
-    key.push((text, n));
-    key
-}
-
-/// `*` / `?` matching of one file name (case-insensitive), so that
-/// `RG_Output_*.txt` also works in cmd.exe, which does not expand wildcards.
-fn wildcard_match(pattern: &str, name: &str) -> bool {
-    let p: Vec<char> = pattern.to_lowercase().chars().collect();
-    let n: Vec<char> = name.to_lowercase().chars().collect();
-    let (mut pi, mut ni, mut star, mut mark) = (0, 0, None, 0);
-    while ni < n.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == n[ni]) {
-            pi += 1;
-            ni += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star = Some(pi);
-            mark = ni;
-            pi += 1;
-        } else if let Some(s) = star {
-            pi = s + 1;
-            mark += 1;
-            ni = mark;
-        } else {
-            return false;
-        }
-    }
-    p[pi..].iter().all(|c| *c == '*')
-}
-
-fn list_dir(dir: &Path, keep: impl Fn(&Path) -> bool) -> Result<Vec<PathBuf>, String> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|f| f.is_file() && keep(f))
-        .collect();
-    v.sort_by_cached_key(|p| natural_key(p));
-    Ok(v)
-}
-
-fn collect_inputs(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
-    let mut files = Vec::new();
-    for p in inputs {
-        if p.is_dir() {
-            let in_dir = list_dir(p, |f| {
-                f.extension().is_some_and(|x| {
-                    x.eq_ignore_ascii_case("txt") || x.eq_ignore_ascii_case("root")
-                })
-            })?;
-            if in_dir.is_empty() {
-                eprintln!("warning: no .txt or .root files in {}", p.display());
-            }
-            files.extend(in_dir);
-        } else if p.is_file() {
-            files.push(p.clone());
-        } else if let Some(pattern) = p
-            .file_name()
-            .map(|f| f.to_string_lossy().into_owned())
-            .filter(|f| f.contains(['*', '?']))
-        {
-            let dir = match p.parent() {
-                Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
-                _ => PathBuf::from("."),
-            };
-            let matched = list_dir(&dir, |f| {
-                f.file_name()
-                    .is_some_and(|n| wildcard_match(&pattern, &n.to_string_lossy()))
-            })?;
-            if matched.is_empty() {
-                return Err(format!("no files match {}", p.display()));
-            }
-            files.extend(matched);
-        } else {
-            return Err(format!("input not found: {}", p.display()));
-        }
-    }
-    Ok(files)
-}
+/// This tool, as it names itself in the objects it writes.
+const PRODUCT: dicom::Product = dicom::Product {
+    name: env!("CARGO_PKG_NAME"),
+    version: env!("CARGO_PKG_VERSION"),
+    tag: "PRADRTI",
+};
 
 /// A `.root` file is a reconstructed volume; everything else is read as a
 /// radiograph in text form, as before volumes were supported.
 fn is_volume(input: &Path) -> bool {
-    input
-        .extension()
-        .is_some_and(|x| x.eq_ignore_ascii_case("root"))
+    pdp_core::inputs::has_extension(input, &["root"])
 }
 
 fn output_path(input: &Path, out_dir: Option<&Path>) -> PathBuf {
@@ -317,7 +217,7 @@ fn run(cli: Cli) -> Result<usize, String> {
         (None, n) => Some(n),
     };
 
-    let files = collect_inputs(&cli.inputs)?;
+    let files = pdp_core::inputs::collect(&cli.inputs, &["txt", "root"])?;
     if files.is_empty() {
         return Err("no input files".into());
     }
@@ -358,7 +258,7 @@ fn run(cli: Cli) -> Result<usize, String> {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
 
-    let ctx = dicom::SeriesContext::new(&cfg);
+    let ctx = dicom::SeriesContext::new(&cfg.study);
     let volume_run = VolumeRun {
         cfg: &cfg,
         ctx: &ctx,
@@ -492,39 +392,6 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn numbered_files_sort_numerically() {
-        let mut v: Vec<PathBuf> = [
-            "RG_Output_10.txt",
-            "RG_Output_2.txt",
-            "RG_Output_1.txt",
-            "RG_Output_0.txt",
-        ]
-        .iter()
-        .map(PathBuf::from)
-        .collect();
-        v.sort_by_cached_key(|p| natural_key(p));
-        let names: Vec<_> = v.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-        assert_eq!(
-            names,
-            [
-                "RG_Output_0.txt",
-                "RG_Output_1.txt",
-                "RG_Output_2.txt",
-                "RG_Output_10.txt"
-            ]
-        );
-    }
-
-    #[test]
-    fn wildcards_match_file_names() {
-        assert!(wildcard_match("RG_Output_*.txt", "RG_Output_12.txt"));
-        assert!(wildcard_match("rg_output_?.TXT", "RG_Output_3.txt"));
-        assert!(!wildcard_match("RG_Output_?.txt", "RG_Output_12.txt"));
-        assert!(!wildcard_match("*.txt", "RG_Output_0.dcm"));
-        assert!(wildcard_match("*", "anything"));
-    }
 
     #[test]
     fn a_volume_gets_a_folder_named_after_its_file() {

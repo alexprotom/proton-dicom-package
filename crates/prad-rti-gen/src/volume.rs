@@ -19,7 +19,7 @@
 //! in or shifted voxel would be invisible in the images.
 
 use crate::config::VolumeCfg;
-use crate::rootfile::{Column, RootFile};
+use pdp_core::rootfile::{Column, RootFile};
 use std::collections::BTreeMap;
 use std::io::{Read, Seek};
 use std::path::Path;
