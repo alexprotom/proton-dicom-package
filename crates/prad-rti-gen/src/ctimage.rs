@@ -10,12 +10,15 @@
 //! Signed, because a reconstruction has negative values (noise around
 //! zero, artefacts) and clipping them would change the image.
 
+use crate::PRODUCT;
 use crate::config::{Config, Scale};
-use crate::dicom::{SeriesContext, ds, ds_multi, new_uid, put_common, put_us, write_file};
 use crate::volume::{Slices, Volume};
 use dicom_core::{DataElement, PrimitiveValue, Tag, VR};
 use dicom_dictionary_std::{tags, uids};
 use dicom_object::InMemDicomObject;
+use pdp_core::dicom::{
+    Identity, SeriesContext, ds, ds_multi, new_uid, put_common, put_us, write_file,
+};
 use std::path::{Path, PathBuf};
 
 /// What was written, for the console report.
@@ -128,6 +131,11 @@ pub fn write_ct_series(
     };
 
     let series_uid = new_uid();
+    let who = Identity {
+        patient: &cfg.patient,
+        study: &cfg.study,
+        product: PRODUCT,
+    };
     let source_name = source
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
@@ -166,7 +174,7 @@ pub fn write_ct_series(
         }
 
         let mut o = InMemDicomObject::new_empty();
-        put_common(&mut o, cfg, ctx, uids::CT_IMAGE_STORAGE, &new_uid());
+        put_common(&mut o, &who, ctx, uids::CT_IMAGE_STORAGE, &new_uid());
         let mut s = |tag: Tag, vr: VR, v: &str| {
             o.put_str(tag, vr, v.to_string());
         };
@@ -230,7 +238,7 @@ pub fn write_ct_series(
             PrimitiveValue::from(bytes),
         ));
 
-        write_file(o, &dir.join(slice_file_name(stem, k + 1)))?;
+        write_file(o, &dir.join(slice_file_name(stem, k + 1)), PRODUCT)?;
     }
 
     Ok(Summary {

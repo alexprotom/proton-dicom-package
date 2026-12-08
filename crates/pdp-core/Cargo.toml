@@ -1,0 +1,22 @@
+[package]
+name = "pdp-core"
+description = "What the Proton DICOM Package tools share: the ROOT ntuple reader, the DICOM RT Image writer and the common configuration sections"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+# A library, not a tool: it has no src/main.rs, so neither the Windows
+# installer (pdp-pack) nor the snap check lists it.
+
+[dependencies]
+chrono.workspace = true
+dicom-core.workspace = true
+dicom-dictionary-std.workspace = true
+dicom-object.workspace = true
+miniz_oxide.workspace = true
+serde.workspace = true
+toml.workspace = true
+uuid.workspace = true

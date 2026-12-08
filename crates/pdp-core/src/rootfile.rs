@@ -1,6 +1,7 @@
 //! A small reader for ROOT files: just enough to read the columns of a
 //! `TNtuple` (one `Float_t` per entry and branch), which is how a proton CT
-//! reconstruction stores its volume.
+//! reconstruction stores its volume and how the list of measured particles
+//! of a radiograph is stored.
 //!
 //! It follows the file format as ROOT 6 writes it - `TFile` header, key
 //! list, the streamed `TNtuple` / `TTree` (class version 20) with plain
@@ -909,8 +910,10 @@ mod tests {
     use super::*;
     use std::io::Cursor as IoCursor;
 
-    const FLUSHED: &[u8] = include_bytes!("../tests/data/rsp-4x3x5.root");
-    const EMBEDDED: &[u8] = include_bytes!("../tests/data/rsp-4x3x5-embedded.root");
+    // The ROOT files of prad-rti-gen's tests, written by ROOT itself
+    // (make-fixtures.C next to them): any ntuple serves to test the reader.
+    const FLUSHED: &[u8] = include_bytes!("../../prad-rti-gen/tests/data/rsp-4x3x5.root");
+    const EMBEDDED: &[u8] = include_bytes!("../../prad-rti-gen/tests/data/rsp-4x3x5-embedded.root");
     const COLUMNS: [&str; 6] = ["It", "X", "Y", "Z", "RSP", "dev"];
 
     /// Every column of the ntuple, or the first error.
@@ -926,7 +929,7 @@ mod tests {
         Ok(columns)
     }
 
-    /// What tests/data/make-fixtures.C fills in.
+    /// What make-fixtures.C fills in.
     fn expected() -> Vec<Vec<f32>> {
         let mut rows = vec![[2.0, 4.0, 3.0, 5.0, 0.2, -0.4]];
         for it in 0..3 {

@@ -496,17 +496,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
-name = "pin-project-lite"
-version = "0.2.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
-
-[[package]]
-name = "prad-rti-gen"
-version = "0.2.0"
+name = "pdp-core"
+version = "0.3.0"
 dependencies = [
  "chrono",
- "clap",
  "dicom-core",
  "dicom-dictionary-std",
  "dicom-object",
@@ -514,6 +507,24 @@ dependencies = [
  "serde",
  "toml",
  "uuid",
+]
+
+[[package]]
+name = "pin-project-lite"
+version = "0.2.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+
+[[package]]
+name = "prad-rti-gen"
+version = "0.3.0"
+dependencies = [
+ "clap",
+ "dicom-core",
+ "dicom-dictionary-std",
+ "dicom-object",
+ "pdp-core",
+ "serde",
 ]
 
 [[package]]
@@ -539,6 +550,19 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+
+[[package]]
+name = "radiograph-mlp"
+version = "0.3.0"
+dependencies = [
+ "clap",
+ "dicom-core",
+ "dicom-dictionary-std",
+ "dicom-object",
+ "miniz_oxide",
+ "pdp-core",
+ "serde",
+]
 
 [[package]]
 name = "rustversion"

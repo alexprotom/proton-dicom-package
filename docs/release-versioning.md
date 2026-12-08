@@ -136,6 +136,13 @@ updates an existing package. Without it the job is skipped.
    (CI fails until both are there).
 3. Document it in `docs/<tool>.md` and in the table of the README.
 
+What tools have in common lives in the library crate `crates/pdp-core`
+(the ROOT ntuple reader, the DICOM RT Image writer, the `[patient]`,
+`[study]` and `[geometry]` sections of the configuration, the collection of
+input files): take it with `pdp-core.workspace = true` instead of copying
+it. A library crate has no `src/main.rs`, so it is neither packed nor
+listed in the snap.
+
 The Windows installer needs nothing: `pdp-pack` finds every crate under
 `crates/` that builds an executable, and the release workflow builds the
 whole workspace.

@@ -1,11 +1,34 @@
-//! What the RT Image and the CT Image writer share: UIDs, Decimal Strings,
+//! What every DICOM object of the package shares: UIDs, Decimal Strings,
 //! the patient / study / equipment modules and the file meta information.
 
-use crate::config::Config;
+use crate::config::{PatientCfg, StudyCfg};
 use dicom_core::{DataElement, PrimitiveValue, Tag, VR};
 use dicom_dictionary_std::{tags, uids};
 use dicom_object::{FileMetaTableBuilder, InMemDicomObject};
 use std::path::Path;
+
+/// The tool that writes an object. It goes into the equipment module and
+/// the file meta information, so that a file says which program made it.
+#[derive(Debug, Clone, Copy)]
+pub struct Product {
+    /// Manufacturer's Model Name (0008,1090): the tool, e.g. `prad-rti-gen`.
+    pub name: &'static str,
+    /// Software Versions (0018,1020).
+    pub version: &'static str,
+    /// Start of the Implementation Version Name (0002,0013), which is
+    /// `<tag>_<version>` and at most 16 characters: keep it short.
+    pub tag: &'static str,
+}
+
+impl Product {
+    /// Implementation Version Name: a Short String, 16 characters at most.
+    fn implementation_version_name(&self) -> String {
+        format!("{}_{}", self.tag, self.version)
+            .chars()
+            .take(16)
+            .collect()
+    }
+}
 
 /// UIDs and timestamps shared by everything written in one run.
 pub struct SeriesContext {
@@ -18,7 +41,7 @@ pub struct SeriesContext {
 }
 
 impl SeriesContext {
-    pub fn new(cfg: &Config) -> Self {
+    pub fn new(study: &StudyCfg) -> Self {
         let now = chrono::Local::now();
         let pick = |s: &str| {
             if s.is_empty() {
@@ -28,9 +51,9 @@ impl SeriesContext {
             }
         };
         SeriesContext {
-            study_uid: pick(&cfg.study.study_instance_uid),
-            series_uid: pick(&cfg.study.series_instance_uid),
-            frame_of_reference_uid: pick(&cfg.study.frame_of_reference_uid),
+            study_uid: pick(&study.study_instance_uid),
+            series_uid: pick(&study.series_instance_uid),
+            frame_of_reference_uid: pick(&study.frame_of_reference_uid),
             date: now.format("%Y%m%d").to_string(),
             time: now.format("%H%M%S").to_string(),
         }
@@ -70,23 +93,32 @@ pub fn ds_multi(v: &[f64]) -> String {
     v.iter().map(|x| ds(*x)).collect::<Vec<_>>().join("\\")
 }
 
-/// Implementation Class UID identifying this program (fixed, 2.25 UUID-derived).
+/// Implementation Class UID identifying the package (fixed, 2.25
+/// UUID-derived). The same for every tool: the Implementation Version Name
+/// tells them apart.
 const IMPLEMENTATION_CLASS_UID: &str = "2.25.296171474470618474126498346346427302511";
 
 pub fn put_us(o: &mut InMemDicomObject, tag: Tag, v: u16) {
     o.put(DataElement::new(tag, VR::US, PrimitiveValue::from(v)));
 }
 
+/// Whose data an object is, and which tool writes it.
+pub struct Identity<'a> {
+    pub patient: &'a PatientCfg,
+    pub study: &'a StudyCfg,
+    pub product: Product,
+}
+
 /// The modules that are the same in every object of a run: SOP Common,
 /// Patient, General Study, Frame of Reference and General Equipment.
 pub fn put_common(
     o: &mut InMemDicomObject,
-    cfg: &Config,
+    who: &Identity,
     ctx: &SeriesContext,
     sop_class_uid: &str,
     sop_instance_uid: &str,
 ) {
-    let st = &cfg.study;
+    let st = who.study;
     let mut s = |tag: Tag, vr: VR, v: &str| {
         o.put_str(tag, vr, v.to_string());
     };
@@ -103,10 +135,10 @@ pub fn put_common(
     s(tags::SOP_INSTANCE_UID, VR::UI, sop_instance_uid);
 
     // Patient
-    s(tags::PATIENT_NAME, VR::PN, &cfg.patient.name);
-    s(tags::PATIENT_ID, VR::LO, &cfg.patient.id);
-    s(tags::PATIENT_BIRTH_DATE, VR::DA, &cfg.patient.birth_date);
-    s(tags::PATIENT_SEX, VR::CS, &cfg.patient.sex);
+    s(tags::PATIENT_NAME, VR::PN, &who.patient.name);
+    s(tags::PATIENT_ID, VR::LO, &who.patient.id);
+    s(tags::PATIENT_BIRTH_DATE, VR::DA, &who.patient.birth_date);
+    s(tags::PATIENT_SEX, VR::CS, &who.patient.sex);
 
     // General Study
     s(tags::STUDY_INSTANCE_UID, VR::UI, &ctx.study_uid);
@@ -132,18 +164,18 @@ pub fn put_common(
     // General Equipment
     s(tags::MANUFACTURER, VR::LO, &st.manufacturer);
     s(tags::INSTITUTION_NAME, VR::LO, &st.institution_name);
-    s(tags::MANUFACTURER_MODEL_NAME, VR::LO, "prad-rti-gen");
-    s(tags::SOFTWARE_VERSIONS, VR::LO, env!("CARGO_PKG_VERSION"));
+    s(tags::MANUFACTURER_MODEL_NAME, VR::LO, who.product.name);
+    s(tags::SOFTWARE_VERSIONS, VR::LO, who.product.version);
 }
 
 /// Add the file meta information and write the object, Explicit VR Little Endian.
-pub fn write_file(o: InMemDicomObject, out: &Path) -> Result<(), String> {
+pub fn write_file(o: InMemDicomObject, out: &Path, product: Product) -> Result<(), String> {
     let file = o
         .with_meta(
             FileMetaTableBuilder::new()
                 .transfer_syntax(uids::EXPLICIT_VR_LITTLE_ENDIAN)
                 .implementation_class_uid(IMPLEMENTATION_CLASS_UID)
-                .implementation_version_name(format!("PRADRTI_{}", env!("CARGO_PKG_VERSION"))),
+                .implementation_version_name(product.implementation_version_name()),
         )
         .map_err(|e| format!("building file meta: {e}"))?;
     file.write_to_file(out)
@@ -153,6 +185,7 @@ pub fn write_file(o: InMemDicomObject, out: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::is_valid_uid;
 
     #[test]
     fn decimal_strings_fit_sixteen_characters() {
@@ -178,7 +211,22 @@ mod tests {
     #[test]
     fn generated_uids_are_valid() {
         let uid = new_uid();
-        assert!(crate::config::is_valid_uid(&uid), "{uid}");
-        assert!(crate::config::is_valid_uid(IMPLEMENTATION_CLASS_UID));
+        assert!(is_valid_uid(&uid), "{uid}");
+        assert!(is_valid_uid(IMPLEMENTATION_CLASS_UID));
+    }
+
+    #[test]
+    fn the_implementation_version_name_is_a_short_string() {
+        let name = |tag, version| {
+            Product {
+                name: "tool",
+                version,
+                tag,
+            }
+            .implementation_version_name()
+        };
+        assert_eq!(name("PRADRTI", "0.3.0"), "PRADRTI_0.3.0");
+        // 16 characters is all a Short String holds.
+        assert_eq!(name("RADMLP", "10.20.30-rc.1"), "RADMLP_10.20.30-");
     }
 }

@@ -6,8 +6,9 @@ written in Rust. For research and QA - **not a medical device**.
 | tool | does |
 |---|---|
 | [`prad-rti-gen`](docs/prad-rti-gen.md) | converts proton radiography WEPL maps (ROOT `TTree::Scan` text output) into DICOM RT Image files, and reconstructed proton CT volumes (ROOT ntuples with the RSP) into DICOM CT Image series with a chosen slice thickness |
+| [`radiograph-mlp`](docs/radiograph-mlp.md) | reconstructs a proton radiograph from the list of measured particles (ROOT ntuple of WEPLator) - every particle placed where its most likely path crosses the image plane, as the ROOT macro `Radiograph_MLP.C` does - and writes it as a DICOM RT Image and, on request, a PNG picture; multithreaded |
 
-More tools for proton radiographs and CT will join it; they share one
+More tools for proton radiographs and CT will join them; they share one
 version, one installer and one snap.
 
 ## Installing
@@ -40,6 +41,7 @@ and put its `bin/` on `PATH`.
 ```text
 cargo build --release          # every tool -> target/release/
 cargo install --path crates/prad-rti-gen
+cargo install --path crates/radiograph-mlp
 ```
 
 ## Quick start
@@ -49,6 +51,7 @@ cd D:\data\cylindrical-phantom
 prad-rti-gen --init-config                 # writes prad-rti-gen.toml; edit pixel size, SAD/SID, …
 prad-rti-gen RG_Output_*.txt -o dicom      # one RT Image per projection, one series
 prad-rti-gen RSP_7.root -o dicom --slice-thickness 3   # proton CT volume -> CT series in 3 mm slices
+radiograph-mlp WEPLator.root --geometry Geometry.txt --png -o dicom   # particles -> radiograph (RT Image + picture)
 ```
 
 ## Repository
@@ -56,11 +59,13 @@ prad-rti-gen RSP_7.root -o dicom --slice-thickness 3   # proton CT volume -> CT 
 ```text
 crates/                one crate per tool (a Cargo workspace; shared version in Cargo.toml)
   prad-rti-gen/
+  radiograph-mlp/
+  pdp-core/            library the tools share: ROOT reader, DICOM RT Image writer, common configuration
 installer/             Windows installer (pdp-setup, pdp-pack) - its own workspace
 snap/snapcraft.yaml    snap recipe
 docs/                  documentation, shipped with the installer and the tarball
 data-test/             test radiographs (Git LFS); the small ROOT files the tests read
-                       are in crates/prad-rti-gen/tests/data/
+                       are in crates/<tool>/tests/data/
 assets/                icon
 .github/workflows/     ci.yml (pull requests), release.yml (push to main), snap.yml
 ```
