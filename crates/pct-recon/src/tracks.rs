@@ -17,6 +17,7 @@ use crate::config::Config;
 use crate::filter::Filtered;
 use pdp_core::parallel;
 use pdp_core::physics::{self, Hits, Path, Slab};
+use std::ops::Range;
 
 /// How far the grid may reach from the rotation axis, cm: what 16-bit
 /// points in units of [`UNIT_CM`] can hold, less the margin.
@@ -49,6 +50,34 @@ impl Tracks {
         self.wepl.len()
     }
 
+    /// No tracks: the start of the first one, at 0.
+    pub fn new() -> Tracks {
+        Tracks {
+            start: vec![0],
+            ..Tracks::default()
+        }
+    }
+
+    /// Put the tracks of `other` after these.
+    pub fn append(&mut self, other: &Tracks) -> Result<(), String> {
+        let points = self.points.len() + other.points.len();
+        if points > u32::MAX as usize {
+            return Err(format!(
+                "a block has {points} points, more than one block can hold: use more \
+                 [mlp] blocks"
+            ));
+        }
+        if self.start.is_empty() {
+            self.start.push(0);
+        }
+        let base = self.points.len() as u32;
+        self.start
+            .extend(other.start.iter().skip(1).map(|s| base + s));
+        self.points.extend_from_slice(&other.points);
+        self.wepl.extend_from_slice(&other.wepl);
+        Ok(())
+    }
+
     /// The points of track `k`, in cm.
     pub fn points_of(&self, k: usize, out: &mut Vec<[f32; 3]>) {
         out.clear();
@@ -70,6 +99,14 @@ pub struct Counts {
     /// The path could not be computed (the particle would stop in the
     /// object, or the numbers do not make a path).
     pub no_path: u64,
+}
+
+impl Counts {
+    pub fn add(&mut self, c: Counts) {
+        self.tracks += c.tracks;
+        self.misses += c.misses;
+        self.no_path += c.no_path;
+    }
 }
 
 /// The particles of block `block` of `blocks`: every `blocks`-th of the
@@ -127,31 +164,48 @@ pub fn trace(
     )?;
 
     let points: usize = parts.iter().map(|(p, _)| p.points.len()).sum();
-    if points > u32::MAX as usize {
-        return Err(format!(
-            "a block has {points} points, more than one block can hold: use more \
-             [mlp] blocks"
-        ));
-    }
     let mut tracks = Tracks {
         start: Vec::with_capacity(members.len() + 1),
-        points: Vec::with_capacity(points),
+        points: Vec::with_capacity(points.min(u32::MAX as usize)),
         wepl: Vec::with_capacity(members.len()),
     };
     tracks.start.push(0);
     let mut counts = Counts::default();
     for (part, c) in parts {
-        let base = tracks.points.len() as u32;
-        tracks
-            .start
-            .extend(part.start[1..].iter().map(|s| base + s));
-        tracks.points.extend_from_slice(&part.points);
-        tracks.wepl.extend_from_slice(&part.wepl);
-        counts.tracks += c.tracks;
-        counts.misses += c.misses;
-        counts.no_path += c.no_path;
+        tracks.append(&part)?;
+        counts.add(c);
     }
     Ok((tracks, counts))
+}
+
+/// Trace the particles `members` of a block subset by subset for OS-SART:
+/// the particles of projection p (counted from 0 in the turn) go into
+/// subset `p % subsets`. The tracks come out subset after subset; with
+/// them the range of tracks of every subset.
+pub fn trace_subsets(
+    filtered: &Filtered,
+    members: &[u32],
+    cfg: &Config,
+    subsets: usize,
+    threads: usize,
+) -> Result<(Tracks, Counts, Vec<Range<usize>>), String> {
+    let turn = cfg.angles.turn();
+    let mut groups = vec![Vec::new(); subsets];
+    for &i in members {
+        let bin = turn.bin(f64::from(filtered.angle[i as usize])).unwrap_or(0);
+        groups[usize::from(bin) % subsets].push(i);
+    }
+    let mut tracks = Tracks::new();
+    let mut counts = Counts::default();
+    let mut parts = Vec::with_capacity(subsets);
+    for group in groups {
+        let first = tracks.len();
+        let (t, c) = trace(filtered, &group, cfg, threads)?;
+        tracks.append(&t)?;
+        counts.add(c);
+        parts.push(first..tracks.len());
+    }
+    Ok((tracks, counts, parts))
 }
 
 /// Everything a path needs that is the same for all particles.

@@ -2,7 +2,7 @@
 //! iteration - as the mean of the blocks (what `Read_RSP.C` reads with its
 //! `nBlocks`), and their DICOM CT series, each in a folder of its own.
 
-use crate::config::Config;
+use crate::config::{Algorithm, Config};
 use pdp_core::ctimage::{self, Volume};
 use pdp_core::dicom::{Identity, Product, SeriesContext, ds};
 use std::path::{Path, PathBuf};
@@ -53,10 +53,15 @@ impl Volumes {
     pub fn new(cfg: &Config) -> Result<Volumes, String> {
         let r = &cfg.reconstruction;
         let voxels = r.voxels.iter().map(|n| *n as usize).product();
+        // OS-SART has no steps: one volume per iteration.
+        let (steps, every_step) = match r.algorithm {
+            Algorithm::Dv => (r.steps as usize, cfg.output.every_step),
+            Algorithm::Sart => (1, false),
+        };
         let mut v = Volumes {
-            steps: r.steps as usize,
+            steps,
             iterations: r.iterations as usize,
-            every_step: cfg.output.every_step,
+            every_step,
             voxels,
             sums: Vec::new(),
             blocks: Vec::new(),
@@ -111,6 +116,24 @@ impl Volumes {
 
     pub fn every_step(&self) -> bool {
         self.every_step
+    }
+
+    /// The keys of the last step of every iteration.
+    pub fn iteration_keys(&self) -> Vec<Key> {
+        (1..=self.iterations)
+            .map(|iteration| Key {
+                iteration,
+                step: self.steps,
+            })
+            .collect()
+    }
+
+    /// The mean of the blocks added so far for `key`; `None` before the
+    /// first.
+    pub fn mean_so_far(&self, key: Key) -> Option<Vec<f64>> {
+        let slot = self.slot(key)?;
+        let n = f64::from(self.blocks[slot]);
+        (n > 0.0).then(|| self.sums[slot].iter().map(|s| s / n).collect())
     }
 
     pub fn iterations(&self) -> usize {
@@ -243,6 +266,7 @@ mod tests {
     #[test]
     fn every_step_of_every_iteration_has_a_volume_of_its_own() {
         let mut cfg = Config::default_config();
+        cfg.reconstruction.algorithm = Algorithm::Dv;
         cfg.reconstruction.steps = 5;
         cfg.reconstruction.iterations = 7;
         let v = Volumes::new(&cfg).unwrap();
@@ -270,6 +294,20 @@ mod tests {
         assert_eq!(v.keys().len(), 7);
         assert!(v.keys().iter().all(|k| k.step == 5));
         assert_eq!(v.keys()[0].name(false, 7), "RSP_it01");
+    }
+
+    #[test]
+    fn os_sart_has_one_volume_per_iteration() {
+        let mut cfg = Config::default_config();
+        cfg.reconstruction.algorithm = Algorithm::Sart;
+        cfg.reconstruction.iterations = 16;
+        cfg.output.every_step = true;
+        let v = Volumes::new(&cfg).unwrap();
+        let keys = v.keys();
+        assert_eq!(keys.len(), 16);
+        assert!(!v.every_step());
+        assert_eq!(keys[15].name(v.every_step(), 16), "RSP_it16");
+        assert_eq!(v.iteration_keys(), keys);
     }
 
     #[test]

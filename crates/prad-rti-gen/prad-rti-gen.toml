@@ -128,8 +128,8 @@ slice_thickness_mm = 0.0
 
 # What the stored values are:
 #   "rsp" -> the RSP itself (water = 1):          RSP = pixel * RescaleSlope
-#   "hu"  -> 1000 * (RSP - 1), water 0, vacuum -1000, for software that takes
-#            every CT for Hounsfield units. Convert back with RSP = 1 + HU/1000,
+#   "hu"  -> 1000 * RSP, water 1000, vacuum 0, for software that takes
+#            every CT for Hounsfield units. Convert back with RSP = HU/1000,
 #            not with the calibration curve of an x-ray CT.
 output = "rsp"
 

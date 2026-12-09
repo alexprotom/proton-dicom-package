@@ -164,7 +164,7 @@ fn convert_volume(
         slices.pixel_mm,
         match cfg.volume.output {
             config::Scale::Rsp => format!("RSP {}", s.slope),
-            config::Scale::Hu => format!("{} HU-like units, 1000 x (RSP - 1),", s.slope * 1000.0),
+            config::Scale::Hu => format!("{} HU-like units, 1000 x RSP,", s.slope * 1000.0),
         }
     );
     if !old.is_empty() {
@@ -256,7 +256,7 @@ fn run(cli: Cli) -> Result<usize, String> {
             v.patient_axes[2],
             match v.output {
                 config::Scale::Rsp => "RSP",
-                config::Scale::Hu => "1000 x (RSP - 1)",
+                config::Scale::Hu => "1000 x RSP",
             }
         );
     }

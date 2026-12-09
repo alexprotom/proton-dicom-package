@@ -28,12 +28,13 @@ A run does the three steps of the macros one after the other:
 2. **MLP steps** (`Save_MLP_steps.C`): the most likely path of every
    particle that passed, one point per `[mlp] step_cm`, turned into the
    frame of the object;
-3. **DV sequence** (`DV_Sequence.C`, `DV_Optimize.C`): the iterative
-   least-squares solution for the relative stopping power (RSP) of every
-   voxel.
+3. **Solver**: the relative stopping power (RSP) of every voxel, by
+   default with OS-SART, RSP >= 0 and total-variation steps against the
+   streaks of few projection angles (not in the macros); or with the
+   macros' DV sequence (`DV_Sequence.C`, `DV_Optimize.C`).
 
-and writes the RSP volume as DICOM CT series: one per iteration, or one per
-step of every iteration (`[output] every_step`).
+and writes the RSP volume as DICOM CT series: one per iteration (with the
+DV sequence one per step of every iteration, `[output] every_step`).
 
 ## [input]
 
@@ -101,7 +102,7 @@ cut by its own particles only.
 | `step_deg` | 10.0 | width of an angle bin, degrees (the macro's `A_step`); a step that does not divide 360 leaves the rest of the turn out |
 | `deg_per_time` | 1.0 | degrees per unit of the time column (the macro's `aV`; its `0` is `1` here); `1` = the time column is the angle. Negative turns the other way |
 | `start_deg` | 0.0 | angle subtracted before the binning (`startAngle`) |
-| `axis_x_cm` | 0.0 | x of the rotation axis (`xaxis`): the estimate radiograph-mlp prints for the projections of the same file |
+| `axis_x_cm` | 0.0 | x of the rotation axis (`xaxis`). Check it with the held-out check of the report (it is smallest at the right axis); the estimate radiograph-mlp prints from the projections can be off when the object is wider than the field |
 | `axis_z_cm` | 0.0 | z of the rotation axis (`zaxis`): also the middle of the slab a particle is taken to cross, and the plane the cuts look at |
 
 ## [filter]
@@ -143,17 +144,32 @@ The second step, `Save_MLP_steps.C`.
 
 ## [reconstruction]
 
-The third step, `DV_Sequence.C` with `DV_Optimize.C`. The voxel grid is
-centred on the rotation axis in x and z.
+The third step. The voxel grid is centred on the rotation axis in x and z,
+and it has to hold all of the object that any particle crosses - also
+what is outside the field at some angles: WEPL from outside the grid
+cannot be explained and comes back as a bright rim, streaks and grain.
+
+Two solvers: `"sart"` (the default) - ordered-subsets SART, the volume
+updated after each subset of projections, then RSP >= 0 and steps against
+the total variation (ASD-POCS); `"dv"` - the DV sequence of
+`DV_Sequence.C` / `DV_Optimize.C`, as the macros run it with
+`non_negative = false` and `tv_steps = 0`. On the lungs test scan
+OS-SART needs about 16 iterations, the DV sequence 5.
 
 | key | value | meaning |
 |---|---|---|
 | `voxels` | [120, 120, 120] | voxels along x (across the beam at angle 0), y (vertical) and z (along the beam at angle 0) |
 | `voxel_size_cm` | 0.1 | size of a (cubic) voxel |
 | `centre_y_cm` | 0.0 | y of the middle of the grid |
-| `steps` | 5 | directions per iteration (`nSteps`) |
-| `iterations` | 7 | iterations (`nIt`) |
-| `weight_along_track` | false | weight the update of a voxel by 1 - j / n, j the voxel's place among the n voxels of the track (`jWeight`) |
+| `algorithm` | "sart" | `"dv"`: the DV sequence of the macros (`DV_Sequence.C`, `DV_Optimize.C`); `"sart"`: OS-SART with RSP >= 0 and total-variation superiorization. On the command line: `--algorithm` |
+| `iterations` | 16 | iterations (`nIt`): about 16 for `"sart"`, 5 to 7 for `"dv"` |
+| `steps` | 5 | `"dv"`: directions per iteration (`nSteps`) |
+| `weight_along_track` | false | `"dv"`: weight the update of a voxel by 1 - j / n, j the voxel's place among the n voxels of the track (`jWeight`) |
+| `subsets` | 12 | `"sart"`: the projections are dealt into this many subsets, every n-th into the same; an iteration updates the volume once per subset |
+| `relaxation` | 1.0 | `"sart"`: fraction of each update that is applied, above 0 and at most 2 |
+| `non_negative` | true | RSP below 0 is set to 0: after every subset (`"sart"`), after every iteration (`"dv"`; the macros do not) |
+| `tv_steps` | 10 | steps against the gradient of the total variation after every iteration; `0` = none (as the macros) |
+| `tv_weight` | 0.05 | length of a total-variation step, as a fraction of the change the measurements made in that iteration |
 | `region` | "cylinder" | voxels that are solved: `"cylinder"` = inside the cylinder about the y axis that fits into the grid (`hull = -1`), `"all"` = every voxel (`hull = -2`) |
 | `report_slices` | [] | `[first, last]` y slice (from 0) of the statistics printed after every iteration; `[]` = all |
 | `device` | "gpu" | `"gpu"`: the graphics card (Direct3D 12, Vulkan or Metal), and the processors when there is none; `"cpu"`: the processors. On the command line: `--device` |
@@ -163,7 +179,7 @@ centred on the rotation axis in x and z.
 
 | key | value | meaning |
 |---|---|---|
-| `every_step` | true | `true`: one CT series per step of every iteration - after step n, the volume the iteration gives with its first n directions; `false`: one per iteration |
+| `every_step` | true | `"dv"`: `true` = one CT series per step of every iteration - after step n, the volume the iteration gives with its first n directions; `false` = one per iteration. OS-SART writes one per iteration |
 
 ## [volume]
 
@@ -175,7 +191,7 @@ prad-rti-gen.
 | `slice_axis` | "y" | axis of the grid along which the volume is cut into slices: `"x"`, `"y"` or `"z"` |
 | `patient_axes` | ["L", "S", "P"] | where the +x, +y and +z axes of the grid point in the patient: L left, R right, A anterior, P posterior, S superior (head), I inferior (feet). Check against a known structure: a wrong entry gives a mirrored patient that still looks like a patient |
 | `slice_thickness_mm` | 0.0 | slice thickness, mm; `0` = the voxel size. A slice is the mean of the volume over its thickness |
-| `output` | "rsp" | `"rsp"`: the RSP itself (water 1); `"hu"`: 1000 x (RSP - 1), for software that takes every CT for Hounsfield units |
+| `output` | "rsp" | `"rsp"`: the RSP itself (water 1); `"hu"`: 1000 x RSP (water 1000, air 0), for software that takes every CT for Hounsfield units; RSP = HU / 1000 |
 | `rescale_slope` | 0.001 | RSP per stored 16-bit pixel value; raised (next power of ten, with a warning) if the volume would not fit |
 | `rescale_type` | "" | Rescale Type (0028,1054); `""` = `"RSP"` / `"HU"` |
 | `window` | [] | display window [centre, width] in the stored unit; `[]` = RSP 0 to 2 |

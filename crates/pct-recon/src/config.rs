@@ -36,6 +36,7 @@ const MIN_STEP_CM: f64 = 0.01;
 const MAX_BLOCKS: u32 = 1024;
 const MAX_STEPS: u32 = 64;
 const MAX_ITERATIONS: u32 = 1000;
+const MAX_TV_STEPS: u32 = 1000;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -92,6 +93,16 @@ pub enum Region {
     All,
 }
 
+/// How the RSP is solved for.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Algorithm {
+    /// `DV_Sequence.C` / `DV_Optimize.C`, as the macros ([`crate::solver`]).
+    Dv,
+    /// OS-SART, RSP >= 0, total-variation superiorization ([`crate::sart`]).
+    Sart,
+}
+
 /// Where the projections are computed.
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -107,9 +118,15 @@ pub struct ReconstructionCfg {
     pub voxels: [u32; 3],
     pub voxel_size_cm: f64,
     pub centre_y_cm: f64,
-    pub steps: u32,
+    pub algorithm: Algorithm,
     pub iterations: u32,
+    pub steps: u32,
     pub weight_along_track: bool,
+    pub subsets: u32,
+    pub relaxation: f64,
+    pub non_negative: bool,
+    pub tv_steps: u32,
+    pub tv_weight: f64,
     pub region: Region,
     pub report_slices: Vec<u32>,
     pub device: Device,
@@ -268,6 +285,23 @@ impl Config {
                 "reconstruction.iterations must be 1 to {MAX_ITERATIONS}"
             ));
         }
+        let bins = self.angles.turn().bins();
+        if !(1..=bins).contains(&(r.subsets as usize)) {
+            return Err(format!(
+                "reconstruction.subsets must be 1 to {bins} (the projections of a turn)"
+            ));
+        }
+        if !(r.relaxation > 0.0 && r.relaxation <= 2.0) {
+            return Err("reconstruction.relaxation must be above 0 and at most 2".into());
+        }
+        if r.tv_steps > MAX_TV_STEPS {
+            return Err(format!(
+                "reconstruction.tv_steps must be 0 to {MAX_TV_STEPS}"
+            ));
+        }
+        if !(r.tv_weight.is_finite() && r.tv_weight >= 0.0) {
+            return Err("reconstruction.tv_weight must be 0 or more".into());
+        }
         match r.report_slices[..] {
             [] => {}
             [first, last] if first <= last && last < r.voxels[1] => {}
@@ -367,11 +401,16 @@ mod tests {
     fn the_built_in_defaults_parse_and_validate() {
         let cfg = Config::default_config();
         cfg.validate().unwrap();
-        assert_eq!(cfg.reconstruction.voxels, [120, 120, 120]);
+        let r = &cfg.reconstruction;
+        assert_eq!(r.voxels, [120, 120, 120]);
+        // OS-SART with its constraints; the DV sequence keeps its steps.
         assert_eq!(
-            (cfg.reconstruction.steps, cfg.reconstruction.iterations),
-            (5, 7)
+            (r.algorithm, r.iterations, r.steps),
+            (Algorithm::Sart, 16, 5)
         );
+        assert_eq!((r.subsets, r.relaxation), (12, 1.0));
+        assert!(r.non_negative);
+        assert_eq!((r.tv_steps, r.tv_weight), (10, 0.05));
         assert_eq!(cfg.reconstruction.device, Device::Gpu);
         assert_eq!(cfg.reconstruction.region, Region::Cylinder);
         assert_eq!(cfg.mlp.blocks, 8);

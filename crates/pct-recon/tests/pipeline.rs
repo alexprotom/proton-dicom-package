@@ -21,14 +21,19 @@ fn data(name: &str) -> PathBuf {
 }
 
 /// The settings for the phantom: 36 projections of 10 degrees, a field of
-/// 6 x 1.2 cm, a grid of 30 x 6 x 30 voxels of 2 mm.
+/// 6 x 1.2 cm, a grid of 30 x 6 x 30 voxels of 2 mm; the solver of the
+/// macros, as they run it (no constraints), unless a test says otherwise.
 const CONFIG: &str = "# The phantom of tests/data\n\n\
 ## [angles]\n\n| key | value |\n|---|---|\n| step_deg | 10.0 |\n| deg_per_time | 10.0 |\n\n\
 ## [filter]\n\n| key | value |\n|---|---|\n| field_size_cm | [6.0, 1.2] |\n\n\
 ## [cuts]\n\n| key | value |\n|---|---|\n| cell_size_cm | 0.5 |\n\n\
 ## [mlp]\n\n| key | value |\n|---|---|\n| step_cm | 0.5 |\n| blocks | 1 |\n\n\
 ## [reconstruction]\n\n| key | value |\n|---|---|\n| voxels | [30, 6, 30] |\n\
-| voxel_size_cm | 0.2 |\n| steps | 5 |\n| iterations | 4 |\n";
+| voxel_size_cm | 0.2 |\n| algorithm | \"dv\" |\n| steps | 5 |\n| iterations | 4 |\n\
+| non_negative | false |\n| tv_steps | 0 |\n";
+
+/// The options for OS-SART with its constraints on the phantom.
+const SART: [&str; 4] = ["--algorithm", "sart", "--iterations", "8"];
 
 /// Run pct-recon in `dir` (with the configuration above) on the phantom.
 fn command(dir: &Path, extra: &[&str]) -> std::process::Output {
@@ -153,53 +158,109 @@ fn a_turning_cylinder_with_an_insert_is_reconstructed() {
     assert!((water_first - 1.0).abs() > (water - 1.0).abs());
 }
 
+/// The phantom with OS-SART: RSP >= 0 everywhere and a few total-variation
+/// steps after every iteration.
+fn sart_config(dir: &Path) {
+    std::fs::write(
+        dir.join("pct-recon.md"),
+        CONFIG
+            .replace("| non_negative | false |", "| non_negative | true |")
+            .replace("| tv_steps | 0 |", "| tv_steps | 5 |\n| tv_weight | 0.02 |"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn os_sart_reconstructs_the_phantom_without_negative_rsp() {
+    let dir = temp_dir("sart");
+    sart_config(&dir);
+    let mut args = vec!["--device", "cpu"];
+    args.extend(SART);
+    let report = run(&dir, &args);
+    assert!(
+        report.contains("OS-SART, 8 iterations of 12 subsets"),
+        "{report}"
+    );
+    assert!(report.contains("DICOM: 8 CT series"), "{report}");
+    let root = dir.join("out").join("phantom-rotation");
+    // One series per iteration: OS-SART has no steps.
+    assert!(root.join("RSP_it01").is_dir() && !root.join("RSP_it01_step1").exists());
+    let (v, _) = volume(&root.join("RSP_it08"));
+    assert!(v.iter().all(|r| *r >= 0.0), "negative RSP");
+    let r = |x: f64, z: f64| (x * x + z * z).sqrt();
+    let insert = |x: f64, z: f64| ((x - 0.8) * (x - 0.8) + z * z).sqrt();
+    let water = mean(&v, |x, z| r(x, z) < 1.6 && insert(x, z) > 0.9);
+    let bone = mean(&v, |x, z| insert(x, z) < 0.35);
+    let air = mean(&v, |x, z| r(x, z) > 2.4 && r(x, z) < 2.9);
+    assert!((water - 1.0).abs() < 0.05, "water {water}");
+    assert!((bone - 1.6).abs() < 0.15, "insert {bone}");
+    assert!(air < 0.05, "air {air}");
+}
+
 #[test]
 fn the_volume_does_not_depend_on_the_number_of_threads() {
-    let one = temp_dir("threads-1");
-    let many = temp_dir("threads-5");
-    let args = |t: &'static str| {
-        [
-            "--device",
-            "cpu",
-            "--last-step-only",
-            "--iterations",
-            "2",
-            "--threads",
-            t,
-        ]
-    };
-    run(&one, &args("1"));
-    run(&many, &args("5"));
-    let series = Path::new("out").join("phantom-rotation").join("RSP_it02");
-    let (a, _) = volume(&one.join(&series));
-    let (b, _) = volume(&many.join(&series));
-    assert_eq!(a, b);
+    for sart in [false, true] {
+        let one = temp_dir(&format!("threads-1-{sart}"));
+        let many = temp_dir(&format!("threads-5-{sart}"));
+        let args = |t: &'static str| {
+            let mut a = vec![
+                "--device",
+                "cpu",
+                "--last-step-only",
+                "--iterations",
+                "2",
+                "--threads",
+                t,
+            ];
+            if sart {
+                a.extend(["--algorithm", "sart"]);
+            }
+            a
+        };
+        if sart {
+            sart_config(&one);
+            sart_config(&many);
+        }
+        run(&one, &args("1"));
+        run(&many, &args("5"));
+        let series = Path::new("out").join("phantom-rotation").join("RSP_it02");
+        let (a, _) = volume(&one.join(&series));
+        let (b, _) = volume(&many.join(&series));
+        assert_eq!(a, b, "OS-SART: {sart}");
+    }
 }
 
 #[test]
 fn the_gpu_gives_the_volume_of_the_processors() {
-    let gpu = temp_dir("gpu");
-    let report = run(
-        &gpu,
-        &["--device", "gpu", "--last-step-only", "--iterations", "3"],
-    );
-    if !report.contains("Device: GPU") {
-        eprintln!("skipped: no graphics card ({report})");
-        return;
+    for sart in [false, true] {
+        let gpu = temp_dir(&format!("gpu-{sart}"));
+        let cpu = temp_dir(&format!("cpu-{sart}"));
+        let args = |device: &'static str| {
+            let mut a = vec!["--device", device, "--last-step-only", "--iterations", "3"];
+            if sart {
+                a.extend(["--algorithm", "sart"]);
+            }
+            a
+        };
+        if sart {
+            sart_config(&gpu);
+            sart_config(&cpu);
+        }
+        let report = run(&gpu, &args("gpu"));
+        if !report.contains("Device: GPU") {
+            eprintln!("skipped: no graphics card ({report})");
+            return;
+        }
+        run(&cpu, &args("cpu"));
+        let series = Path::new("out").join("phantom-rotation").join("RSP_it03");
+        let (g, _) = volume(&gpu.join(&series));
+        let (c, _) = volume(&cpu.join(&series));
+        let worst = g
+            .iter()
+            .zip(&c)
+            .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+        assert!(worst <= 0.003, "OS-SART {sart}: largest difference {worst}");
     }
-    let cpu = temp_dir("cpu");
-    run(
-        &cpu,
-        &["--device", "cpu", "--last-step-only", "--iterations", "3"],
-    );
-    let series = Path::new("out").join("phantom-rotation").join("RSP_it03");
-    let (g, _) = volume(&gpu.join(&series));
-    let (c, _) = volume(&cpu.join(&series));
-    let worst = g
-        .iter()
-        .zip(&c)
-        .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
-    assert!(worst <= 0.003, "largest difference {worst}");
 }
 
 #[test]
