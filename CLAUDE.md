@@ -221,7 +221,11 @@ installation. CI runs it on a throw-away runner.
   `--init-config` template, same rules as radiograph-mlp's (template,
   struct with `deny_unknown_fields`, `Config::validate`, `docs/pct-recon.md`,
   `Cli::apply`). `config/pct-recon.md` in the repository root is the
-  configuration of the test scan in `data-test/patient-lungs_0003`.
+  configuration of the test scan in `data-test/patient-lungs_0003`. Its
+  `simulation = false` and the 0.100 cm `fiber_width_cm` of
+  `config/Geometry.md` (not `Geometry.txt`'s 0.101) were measured against
+  that scan's source CT (docs/pct-recon.md, "Checked against the source
+  CT"): do not put the values of the real trackers back.
 * The projections are a `project::Projector`: `project::Cpu` and
   `gpu::Gpu` (wgpu, shader `project.wgsl`). `Grid::walk` in `grid.rs` and
   `walk` in the shader are the same single-precision operations in the

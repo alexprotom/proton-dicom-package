@@ -842,7 +842,7 @@ dependencies = [
 
 [[package]]
 name = "pct-recon"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "bytemuck",
  "clap",
@@ -858,7 +858,7 @@ dependencies = [
 
 [[package]]
 name = "pdp-core"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "chrono",
  "dicom-core",
@@ -899,7 +899,7 @@ dependencies = [
 
 [[package]]
 name = "prad-rti-gen"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "clap",
  "dicom-core",
@@ -947,7 +947,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "radiograph-mlp"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "clap",
  "dicom-core",

@@ -2,6 +2,13 @@
 
 Beam source and trackers for `radiograph-mlp`, from `Geometry.txt` (converted by radiograph-mlp).
 
+One number differs from `Geometry.txt`: `fiber_width_cm` is 0.100, the
+1.000 mm fibres of the TOPAS model the test scans were simulated with
+(`FiberPlane.cc`), not the 1.01 mm of the real trackers. With 0.101 the
+images of the lungs scan are 1 % larger than its source CT. The offsets
+stay: without them the reconstruction of the lungs scan no longer fits its
+particles (docs/pct-recon.md, "Checked against the source CT").
+
 Lengths in cm. z runs along the beam, 0 at the isocentre. A hit is at
 `(channel - (channels - 1) / 2) x fiber_width_cm / 2 + offset`.
 
@@ -24,5 +31,5 @@ smears the image and it still looks like a radiograph.
 | 6 | `downstream_xy_gap_cm` | -0.2 | cm | z of the y layer minus z of the x layer, downstream tracker |
 | 7, 8 | `upstream_offset_cm` | [-1.1, 0.5] | cm | position [x, y] of the centre of the upstream tracker |
 | 9, 10 | `downstream_offset_cm` | [0.7, 0.3] | cm | position [x, y] of the centre of the downstream tracker |
-| 11 | `fiber_width_cm` | 0.101 | cm | width of a fibre; a channel is half a fibre |
+| 11 | `fiber_width_cm` | 0.100 | cm | width of a fibre; a channel is half a fibre |
 |  | `channels` | 768 |  | channels of a tracker layer (not in a Geometry.txt) |
