@@ -4,7 +4,8 @@ Settings for the simulated scans in this folder. Differences from the
 built-in defaults:
 
 * `[tracker] geometry_file` = `Geometry.md` (next to this file), converted
-  from the `Geometry.txt` of `pCT_sim/reconstruction`;
+  from the `Geometry.txt` of `pCT_sim/reconstruction`, with the fibre width
+  of the simulation (0.100 cm instead of 0.101);
 * `[projections]` 10-degree projections, 10 degrees per time step: the
   36 angles of `WEPLator_10deg_rotation.root`. The frontal and lateral
   files have a single time (t = 0) and give one projection, `_a000`; for a

@@ -358,10 +358,14 @@ over the whole range:
 
 At 100 MeV the RSP differs by 0.3 % at most. With this curve water is
 -4 HU, lung (RSP 0.15 - 0.3) -860 to -710 HU and bone (RSP 1.5 - 1.8)
-940 to 1530 HU. For a patient simulated with this conversion, these are
-the HU of the CT it was made from, up to the blur and the noise of the
-reconstruction. Which conversion a given scan was simulated with is not
-recorded in its ntuple: check the TOPAS settings of the run.
+940 to 1530 HU. For a patient simulated with this conversion, an exact
+reconstruction would give back the HU of the CT it was made from. A real
+one blurs, is noisy and can be biased: on the lungs test scan its RSP is a
+few per cent low, and its HU are low by as much
+([Checked against the source CT](#checked-against-the-source-ct)). Which
+conversion a scan was simulated with is not recorded in its ntuple: check
+the TOPAS settings of the run, or compare its radiographs with the WEPL
+through the source CT, as was done for the lungs scan.
 
 ## Configuration
 
@@ -482,7 +486,9 @@ with an insert of RSP 1.6) comes out at 0.99 - 1.01 and 1.60 - 1.62.
   Heart on the left, spine at the back - if not, `[volume] patient_axes`.
 * Water should come out at RSP 1.0, air near 0, lung around 0.15 - 0.3,
   bone 1.5 - 1.8 - in HU with the default curve about 0, -1010, -860 to
-  -710 and 940 to 1530.
+  -710 and 940 to 1530. Values a few per cent low in the whole body can be
+  the reconstruction rather than the data: see
+  [Checked against the source CT](#checked-against-the-source-ct).
 * Is all of the patient inside the grid, with air all round? A bright rim
   at the edge of the solved cylinder means it is not: widen the grid (and
   the field, up to what the trackers saw).
@@ -579,3 +585,59 @@ says that what limits the volume now is the path model, not the solver.
 For the DV sequence of the macros, the best settings on this scan are the
 grid, field and axis above with 5 steps and 5 iterations: the held-out
 check does not improve after iteration 5, while the noise keeps growing.
+
+### Checked against the source CT
+
+The CT the lungs scan was simulated from - a chest CT of 512 x 512 pixels
+of 0.82 mm and 2.5 mm slices, whose 42 cm field cuts off the sides of the
+body - came after the settings above were chosen. Registered with the
+volume (cross-correlation over the 48 ways of swapping and mirroring the
+axes, then shifts and small rotations), it confirms
+`patient_axes = ["L", "S", "P"]`, and its middle, which the simulation
+turns about, lies on the rotation axis of `config/pct-recon.md` to 0.2 mm.
+
+**The data.** The CT's RSP through the table of the default curve, summed
+along straight lines, against the radiographs radiograph-mlp makes of the
+scan (0 and 90 degrees, after a fit of scale and shift): the WEPL of the
+ntuple is the CT's to 0.5 %, a median difference of +0.1 and -0.04 cm. So
+the default `hu_to_rsp` is the conversion the scan was simulated with, and
+the WEPL holds no WET of the tracker fibres.
+
+**The geometry.** Two settings of the lungs configuration were wrong and
+are corrected:
+
+* `simulation = true` took 0.5 cm of fibre WET off every WEPL, which has
+  none: 4 % of the WEPL through the lungs, 2 % through the body.
+* `fiber_width_cm` was 0.101, the fibres of the real trackers; those of
+  the simulation are 1.000 mm apart (`FiberPlane.cc` of the TOPAS model).
+  With 0.101 the radiographs and the volume are 1 % larger than the CT and
+  the RSP 1 % lower.
+
+The tracker offsets of `Geometry.txt` belong to the data, although the
+TOPAS model of the trackers has none: without them the held-out check is
+17.6 mm instead of 8.3, and the volume lies 3.7 mm off the axis. With the
+two corrections the held-out check is 8.2 mm; the settings above were
+chosen before them.
+
+**The volume.** Median RSP in uniform regions of the CT at least 1 cm
+inside the skin and within 12 cm of the axis, iteration 16, as a fraction
+of the CT's RSP, and the HU written with the default curve:
+
+| | CT | before | corrected | digital twin |
+|---|---|---|---|---|
+| lung | -888 HU, RSP 0.118 | 0.70, -927 HU | 0.78, -917 HU | 0.73, -924 HU |
+| adipose tissue | -106 HU, RSP 0.897 | 0.93, -170 HU | 0.95, -154 HU | 0.96, -140 HU |
+| soft tissue | 61 HU, RSP 1.055 | 0.91, -40 HU | 0.93, -22 HU | 0.95, -1 HU |
+| 120 - 500 HU (contrast, spongy bone) | 262 HU, RSP 1.156 | 0.94, 120 HU | 0.95, 152 HU | 0.97, 191 HU |
+
+The digital twin is the reconstruction of WEPL projected through the CT
+itself, plus noise: data with no error of geometry or physics. It is low
+as well, and it puts as much WEPL into the air around the patient as the
+real scan - about 5 700 cm³ of water, against 23 400 in the CT. Most of
+the deficit is therefore what this scan does to the solver: a patient
+wider than the 32 cm field, 36 angles, and 16 iterations of OS-SART that
+have not converged. The 2 % between the corrected volume and the twin in
+the body are in the real data - the held-out check is 8.2 mm on them and
+3.5 mm on the twin - most likely the path model; in the lung the corrected
+volume is above the twin. The HU of the volume are low by as much: soft
+tissue at about -20 HU where the CT has 60.

@@ -5,13 +5,15 @@ Settings for the simulated scan `data-test/patient-lungs_0003/WEPLator_10deg_rot
 from the built-in defaults:
 
 * `[tracker] geometry_file` = `Geometry.md` (next to this file), the same geometry
-  as for radiograph-mlp;
+  as for radiograph-mlp, with the simulation's fibre width (0.100 cm);
 * `[angles]` 10-degree bins, 10 degrees per time step, and the rotation axis at
   x = +0.28 cm: where the held-out check of the report is smallest (7.0 mm,
   against 8.9 mm at 0 and 15.7 mm at the -0.41 cm that radiograph-mlp and the
   macro run used);
-* `[filter]` a field of 32 x 32 cm, all the trackers saw, and the fibres' WET
-  taken off the simulated WEPL;
+* `[filter]` a field of 32 x 32 cm, all the trackers saw. The fibres' WET is
+  not taken off (`simulation = false`): the WEPL of this ntuple has none in
+  it - its radiographs match the WEPL through the source CT to 0.1 cm
+  (docs/pct-recon.md, "Checked against the source CT");
 * `[reconstruction]` 250 x 160 x 250 voxels of 2 mm: 50 cm across, because the
   patient is about 42 cm wide - wider than the field. The macro's 150^3 grid
   (`RSP_0.root` .. `RSP_7.root` next to the file) cuts the body off, and the
@@ -136,7 +138,7 @@ The first step, `Filter.C`.
 | key | value | meaning |
 |---|---|---|
 | `field_size_cm` | [32.0, 32.0] | [x, y] of the field: the cut cells cover it, centred on the beam axis, and a particle whose most likely position at the rotation axis is outside is dropped. So is one whose hits in both trackers are further from the middle than half the field in y |
-| `simulation` | true | simulated data: the WET of the tracker fibres is taken off the WEPL (the macro's `sim`) |
+| `simulation` | false | simulated data: the WET of the tracker fibres is taken off the WEPL (the macro's `sim`) |
 | `fiber_wet_cm` | 0.5 | the WET taken off with `simulation` |
 | `dither` | false | spread each hit evenly over its channel instead of putting it in the middle |
 | `dither_seed` | 1 | seed of the dither; the random numbers depend only on it and on the particle's number in the file |
