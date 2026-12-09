@@ -5,7 +5,7 @@ writes it as DICOM:
 
 | input | output |
 |---|---|
-| the particles of a scan of a turning object: a ROOT file (`*.root`) as WEPLator writes it, one entry per particle with its beam energy, its hits in the two trackers, its water-equivalent path length (WEPL) and its time (the angle step) | the **relative stopping power** (RSP, water = 1) of every voxel as **DICOM CT Image series** (SOP class 1.2.840.10008.5.1.4.1.1.2), one series per step of every iteration of the solver |
+| the particles of a scan of a turning object: a ROOT file (`*.root`) as WEPLator writes it, one entry per particle with its beam energy, its hits in the two trackers, its water-equivalent path length (WEPL) and its time (the angle step) | the **relative stopping power** (RSP, water = 1) of every voxel as **DICOM CT Image series** (SOP class 1.2.840.10008.5.1.4.1.1.2), one series per iteration of the solver (with the DV sequence: per step of every iteration) |
 
 It runs the three steps of the ROOT macros of the reconstruction one after
 the other, in one command:
@@ -14,7 +14,7 @@ the other, in one command:
 |---|---|---|
 | 1. Filter | `Filter.C` | the entry and exit point of every particle on the slab of water it is taken to cross, its most likely position at the rotation axis, and the statistical cuts - every projection (angle bin) on its own |
 | 2. MLP steps | `Save_MLP_steps.C` | the most likely path (MLP) of every particle through the object, one point per `[mlp] step_cm`, turned into the frame of the object |
-| 3. DV sequence | `DV_Sequence.C`, `DV_Optimize.C` (with `VoxelChord.C`, `Read_MLP_steps.C`, `GetVoxels.C`) | the voxels each path crosses and its length in them, and the iterative least-squares solution for the RSP that explains the WEPL of all particles |
+| 3. Solver | `DV_Sequence.C`, `DV_Optimize.C` (with `VoxelChord.C`, `Read_MLP_steps.C`, `GetVoxels.C`) | the voxels each path crosses and its length in them, and the RSP that explains the WEPL of all particles: by default with **OS-SART**, RSP >= 0 and total-variation steps (not in the macros, [below](#os-sart-the-default)); or with the macros' **DV sequence** |
 
 The projections of step 3 - hundreds of millions of paths walked through
 the grid, forward and back, tens of times - run on the **graphics card**
@@ -25,11 +25,12 @@ driver), or on **all processors**. ROOT does not have to be installed.
 ## Running it
 
 ```text
-pct-recon scan.root                       # -> scan\RSP_it01_step1\ ... next to the input
-pct-recon scan.root -o out                # -> out\scan\RSP_it01_step1\ ...
+pct-recon scan.root                       # -> scan\RSP_it01\ ... next to the input
+pct-recon scan.root -o out                # -> out\scan\RSP_it01\ ...
 pct-recon scan.root --device cpu          # on the processors instead of the graphics card
-pct-recon scan.root --steps 5 --iterations 7
-pct-recon scan.root --last-step-only      # one series per iteration
+pct-recon scan.root --iterations 16       # OS-SART (the default)
+pct-recon scan.root --algorithm dv --steps 5 --iterations 7   # the DV sequence of the macros
+pct-recon scan.root --algorithm dv --last-step-only            # ... one series per iteration
 pct-recon -c lungs.md scan.root           # explicit configuration file
 pct-recon --init-config                   # write the commented pct-recon.md
 ```
@@ -39,10 +40,11 @@ pct-recon --init-config                   # write the commented pct-recon.md
 | `-o, --out-dir <DIR>` | output folder (default: next to the first input); the series go into a folder inside it named after the first input |
 | `--device <gpu\|cpu>` | where the projections run; overrides `reconstruction.device` (default `gpu`) |
 | `--geometry <FILE>` | beam and trackers from a `Geometry.md`, or a `Geometry.txt` of the macros, instead of the `[tracker]` section |
-| `--steps <N>` | directions per iteration (`nSteps`); overrides `reconstruction.steps` |
+| `--algorithm <sart\|dv>` | the solver; overrides `reconstruction.algorithm` (default `sart`) |
 | `--iterations <N>` | iterations (`nIt`); overrides `reconstruction.iterations` |
+| `--steps <N>` | DV sequence: directions per iteration (`nSteps`); overrides `reconstruction.steps` |
 | `--blocks <N>` | blocks the particles are dealt into; overrides `mlp.blocks` |
-| `--last-step-only` | one series per iteration instead of one per step (`output.every_step = false`) |
+| `--last-step-only` | DV sequence: one series per iteration instead of one per step (`output.every_step = false`) |
 | `--threads <N>` | threads on the processors; `0` = all but two; overrides `reconstruction.threads` |
 | `-c, --config <FILE>` | configuration file ([below](#configuration)) |
 | `-f, --force` | replace the series of an earlier run (otherwise the run stops before it starts) |
@@ -111,7 +113,7 @@ margin of 1 mm, and its points are kept to 10 micrometres in 16-bit
 numbers, as `Read_MLP_steps.C` does with its option 2: a block of 30
 million paths is 4 GB.
 
-### 3. DV sequence
+### 3. The solver
 
 The voxel grid, `[reconstruction] voxels` of `voxel_size_cm`, is centred on
 the rotation axis in x and z and on `centre_y_cm` in y; x runs across the
@@ -120,12 +122,56 @@ solved are those of the largest cylinder about the y axis that fits into
 the grid (`region = "cylinder"`, the macros' `hull = -1`), or all of them
 (`"all"`, `hull = -2`).
 
+**The grid has to hold the whole object** - all of it that any particle
+crosses, not only the part the field covers at every angle. The WEPL of
+tissue outside the grid has nowhere to go: the solver puts it into the
+voxels at the edge (a bright rim), the residuals stay large (sigma_P of
+centimetres) and the iterations amplify the inconsistency into streaks and
+grain. A patient wider than the field still needs a grid as wide as the
+patient; voxels outside the field are seen from fewer angles, but they
+take up their WEPL.
+
 Every path is walked through the grid as in `VoxelChord.C`: the voxels it
 crosses and the length of the path in each (the chord). A path that leaves
 the grid at the top or the bottom is dropped: the WEPL it collected there
 is not in the volume.
 
-With `uni` = 1 / width of the grid, the residual of a particle is
+#### OS-SART (the default)
+
+`algorithm = "sart"`: ordered-subsets SART, not in the macros. The
+projections of a block are dealt into `subsets` subsets, projection p into
+subset p mod `subsets`, so that each looks at the object from angles far
+apart (with 36 projections and 12 subsets: 3 projections 120 degrees
+apart). An iteration goes through the subsets one after the other - in an
+order that keeps successive subsets far apart in angle too - and after
+each one updates every voxel j:
+
+    RSP_j += relaxation x sum_i (c_ij (WEPL_i - sum_k c_ik RSP_k) / L_i) / sum_i c_ij
+
+over the particles i of the subset, c_ij the chord of path i in voxel j and
+L_i the length of path i in the grid; then RSP below 0 is set to 0
+(`non_negative`). One update per subset moves the volume as far as many
+iterations of a method that looks at all projections at once.
+
+After every iteration come `tv_steps` steps against the gradient of the
+total variation of the volume (the sum over the voxels of the length of
+the difference to the neighbours), each `tv_weight` times as long as the
+change the measurements made in that iteration - total-variation
+superiorization in the form of ASD-POCS (Sidky and Pan, 2008). With only a
+few dozen projections, a least-squares solution has streaks along the
+projection directions and grain that grow from iteration to iteration;
+the total-variation steps take them out and keep edges, and since they
+follow the size of the data's change they fade when the measurements stop
+changing the volume. `tv_steps = 0` leaves them out.
+
+The report shows per iteration: `sigma_P`, the RMS of WEPL - sum of chord
+x RSP over the particles, each taken just before its subset updated the
+volume; the RMS change the measurements and the total-variation steps made
+(RSP); and the total variation per voxel.
+
+#### DV sequence (the macros)
+
+`algorithm = "dv"`. With `uni` = 1 / width of the grid, the residual of a particle is
 `dp = uni (sum of chord x RSP - WEPL)` and the update map of a voxel
 `dV = sum of uni x chord x dp / sum of uni x chord` over the particles
 through it. From RSP = 0, every iteration takes `steps` further directions
@@ -145,6 +191,25 @@ the macro prints:
 `weight_along_track` weights a voxel's share of a residual by 1 - j / n
 (the j-th of the n voxels of the path), the macro's `jWeight`.
 
+`non_negative` and `tv_steps` act on the DV sequence too, after every
+iteration (the macros have neither); the next iteration then starts from
+the update map of the residuals of the changed volume. It converges more
+slowly that way: for RSP >= 0 and total variation, use OS-SART.
+
+#### The held-out check
+
+Before the second block is solved, the volumes the first block gave (one
+per iteration) are projected along the paths of the second block, which
+the first never saw, and the report prints the RMS of WEPL - projection:
+
+    held-out check, RMS WEPL - projection of block 1's volume over block 2's tracks, mm, by iteration: 1: 11.37 2: 7.33 ...
+
+A block's own sigma_P is optimistic - with a few particles per voxel a
+solution fits part of the noise of its own particles; the held-out figure
+is not, and it rises when the volume is wrong (a wrong rotation axis, a
+grid smaller than the object). It is the figure to compare settings of the
+geometry with on real data.
+
 ## Graphics card or processors
 
 `device = "gpu"` (the default) runs the projections on the graphics card
@@ -157,7 +222,9 @@ uses the processors. `--device cpu` asks for the processors.
   A block that does not fit stops the run with a message; take more
   `[mlp] blocks`, or `--device cpu`.
 * What the solver needs in double precision - the dot products, the small
-  system of every iteration, the volume itself - stays on the processors.
+  system of every iteration, the volume itself, the total-variation steps -
+  stays on the processors. OS-SART projects one subset at a time: the
+  paths of a subset lie together on the card.
 * A back projection adds the contributions of many paths in the same voxel
   in whatever order they arrive. Both on the card and on the processors
   every contribution is rounded to a fixed-point number first (a 64-bit
@@ -167,25 +234,27 @@ uses the processors. `--device cpu` asks for the processors.
 * The card walks the paths in single precision, with the same operations
   as the processors, and sums a path's projection in single precision; the
   processors sum in double precision. A projection agrees to about 1e-5;
-  the volumes of the test scan below, after 7 iterations, to 0.002 RSP at
-  most (RMS 0.0002) - two stored pixel values.
+  the volumes of the test scan, after 7 iterations of the DV sequence on
+  the macro's grid, to 0.002 RSP at most (RMS 0.0002) - two stored pixel
+  values. The tests check both solvers on the phantom to 0.003 RSP.
 
-On the test scan below (268 million particles, 8 blocks of 30 million, 150³
-voxels, 5 steps x 7 iterations, an NVIDIA GeForce RTX 4070 through Vulkan
-and 32 processors) the run takes:
+On the test scan (268 million particles, 8 blocks of 32 million, an NVIDIA
+GeForce RTX 4070 through Vulkan and 32 processors) a run takes:
 
-| | GPU | CPU (30 threads) |
-|---|---|---|
-| Filter | 14 s | 14 s |
-| MLP steps, per block | 6 - 11 s | 6 - 11 s |
-| DV sequence, per block (80 walks of 30 million paths through the grid) | 35 s | 4 - 6 min |
-| the whole run, with 35 DICOM series | 6.1 min | 42 min |
+| | `config/pct-recon.md`: 250 x 160 x 250 voxels, OS-SART, 16 iterations, GPU | the same grid, DV sequence 5 steps x 5 iterations, GPU | the macro's grid, 150³ voxels, DV sequence 5 x 7: GPU / CPU (30 threads) |
+|---|---|---|---|
+| Filter | 12 s | 12 s | 14 s / 14 s |
+| MLP steps, per block | 6 - 8 s | 6 - 8 s | 6 - 11 s / 6 - 11 s |
+| solver, per block | 45 - 51 s | 40 - 45 s | 35 s / 4 - 6 min |
+| the whole run | 7.4 min, 16 series | 6.1 min, 25 series | 6.1 min / 42 min, 35 series |
 
 Memory: the particles that the Filter step traced are kept at 44 bytes
 each until the last block (11 GB for the test scan; 62 bytes, 15 GB, while
-the cuts run); a
-block adds its paths (140 bytes each) and the solver's directions (8 bytes
-per path and direction). The test scan needs about 19 GB in all.
+the cuts run); a block adds its paths (140 bytes each), and the solver its
+volumes: the DV sequence its directions (8 bytes per path and direction),
+OS-SART the weights of its subsets (4 bytes per voxel and subset, 0.5 GB
+for 10 million voxels and 12 subsets). The test scan needs about 20 GB in
+all.
 
 ## What is written
 
@@ -194,10 +263,21 @@ next to the input; each series into a folder of its own:
 
 ```text
 out\WEPLator_10deg_rotation\
-    RSP_it01_step1\RSP_it01_step1_0001.dcm ... RSP_it01_step1_0150.dcm
+    RSP_it01\RSP_it01_0001.dcm ... RSP_it01_0160.dcm
+    RSP_it02\...
+    ...
+    RSP_it16\...                       the result: iteration 16
+```
+
+`RSP_itNN` is the volume after iteration NN of OS-SART. The DV sequence
+writes one series per step of every iteration:
+
+```text
+out\WEPLator_10deg_rotation\
+    RSP_it01_step1\RSP_it01_step1_0001.dcm ...
     RSP_it01_step2\...
     ...
-    RSP_it07_step5\...                 the result: iteration 7, all 5 steps
+    RSP_it05_step5\...                 the result: iteration 5, all 5 steps
 ```
 
 `RSP_itNN_stepM` is the volume of iteration NN after its step M: the
@@ -220,7 +300,7 @@ How it is cut into slices and stored is the same as for a volume that
   patient (default `["L", "S", "P"]`, as the macros' reconstructions look);
   the images are laid out as each plane is conventionally shown;
 * signed 16-bit pixels, `RSP = pixel x rescale_slope` (`output = "rsp"`), or
-  `1000 x (RSP - 1)` with the Rescale tags of Hounsfield units
+  `1000 x RSP` (water 1000, air 0) with the Rescale tags of Hounsfield units
   (`output = "hu"`); the slope is raised when the volume would not fit.
 
 A run that would replace series of an earlier run stops before it starts,
@@ -251,8 +331,8 @@ next to `config/radiograph-mlp.md`, both naming the same
 | `[filter]` | field size, simulated data and the fibres' WET, dither |
 | `[cuts]` | chi2, WEPL range, statistical cuts, energy layers (as radiograph-mlp) |
 | `[mlp]` | step of the paths, number of blocks |
-| `[reconstruction]` | voxel grid, steps, iterations, weighting, solved region, report slices, device, threads |
-| `[output]` | one series per step, or per iteration |
+| `[reconstruction]` | voxel grid, solver (`algorithm`), iterations, DV steps and weighting, OS-SART subsets and relaxation, RSP >= 0, total-variation steps, solved region, report slices, device, threads |
+| `[output]` | DV sequence: one series per step, or per iteration |
 | `[volume]` | the CT series: slicing, orientation, RSP or HU, rescale, window, patient position, series number and description (as prad-rti-gen's `[volume]`) |
 | `[patient]`, `[study]` | DICOM patient and study |
 
@@ -314,11 +394,13 @@ Where pct-recon does something differently from the macros, on purpose:
 The test scan `data-test/patient-lungs_0003/WEPLator_10deg_rotation.root`
 (36 projections of 268 million simulated particles, 300 MeV) has next to it
 the macro's own reconstruction, `RSP_0.root` .. `RSP_7.root`: 8 blocks of
-150³ voxels of 2 mm, 7 iterations. With `config/pct-recon.md` (the same
-grid, 5 steps and 7 iterations):
+150³ voxels of 2 mm, 7 iterations. With the DV sequence on the same grid
+(5 steps and 7 iterations, field 30 cm, axis at 0 - the settings of
+pct-recon 0.5.0's `config/pct-recon.md`):
 
 * the same anatomy, the same orientation and the same artefacts at the edge
-  of the solved cylinder (the body is wider than the grid);
+  of the solved cylinder (the body is wider than the grid; see
+  [below](#choosing-the-settings-the-lungs-test-scan));
 * after iteration 1, the RSP in the body agrees to 0.035 RMS (mean
   difference -0.001, correlation 0.998); later iterations differ more
   (0.24 RMS after iteration 7, mean -0.015), because the macro's volume is
@@ -342,14 +424,104 @@ with an insert of RSP 1.6) comes out at 0.99 - 1.01 and 1.60 - 1.62.
 
 ## Checking a result
 
-* Open `RSP_it07_step5` (the last iteration) in a DICOM viewer: is the
-  patient the right way up and round? Heart on the left, spine at the back
-  - if not, `[volume] patient_axes`.
-* Water should come out at RSP 1.0, air near 0, lung around 0.2 - 0.3,
+* Open the last iteration (`RSP_it16`; `RSP_it07_step5` with the DV
+  sequence) in a DICOM viewer: is the patient the right way up and round?
+  Heart on the left, spine at the back - if not, `[volume] patient_axes`.
+* Water should come out at RSP 1.0, air near 0, lung around 0.15 - 0.3,
   bone 1.5 - 1.8.
+* Is all of the patient inside the grid, with air all round? A bright rim
+  at the edge of the solved cylinder means it is not: widen the grid (and
+  the field, up to what the trackers saw).
 * The report: `sigma_P` should fall over the first iterations and then
-  level off; `RMS dV` should fall. Many particles "outside the field at the
-  axis" mean that the field (or the grid) is smaller than the object;
-  their WEPL then cannot be explained inside the grid and the residuals
-  stay large.
+  level off. Many particles "outside the field at the axis" mean that the
+  field is smaller than what the trackers saw. The held-out check should
+  be a few millimetres; compare it for a few values of `axis_x_cm` - it is
+  smallest at the true axis.
 * A run on `--device cpu` gives the same volume to about 0.002 RSP.
+
+## Choosing the settings: the lungs test scan
+
+pct-recon 0.5.0 reproduced the macros on the lungs scan - and with them
+their poor volume: the projections (radiograph-mlp) look clean, the
+reconstruction was grainy and streaked, with a bright rim, and got worse
+with every iteration. Three things were wrong, and the defaults now avoid
+all three. Each was measured with the held-out check on a slab of the scan
+(the middle 8 cm), and the solvers also on a **digital twin**: a volume of
+the same anatomy taken as the truth, the WEPL of every real particle
+replaced by its projection along that particle's path plus noise
+(1.1 % of the WEPL + 0.5 mm), reconstructed, and compared voxel by voxel
+with the truth.
+
+**1. The grid was smaller than the patient.** The patient is about 42 cm
+wide; the macro's grid, 150 voxels of 2 mm, holds a cylinder of 30 cm. Every
+particle that crossed the part outside brought WEPL the grid could not
+hold: sigma_P stayed at 25.6 mm, the edge of the cylinder turned bright,
+and the misfit grew into streaks and grain. A grid of 250 x 160 x 250
+voxels (50 cm across) with the field of all the trackers saw (32 cm
+instead of 30) brings sigma_P to 9.8 mm and the noise in soft tissue after
+7 iterations from 0.124 to 0.043 RSP.
+
+**2. The rotation axis.** The held-out check over a slab, after 5
+iterations of the DV sequence:
+
+| `axis_x_cm` | -0.41 | 0 | 0.16 | 0.28 | 0.30 | 0.45 | 0.60 | 0.80 | 1.14 |
+|---|---|---|---|---|---|---|---|---|---|
+| held-out, mm | 15.7 | 8.9 | 7.3 | 7.0 | 7.0 | 8.1 | 10.0 | 13.0 | 18.0 |
+
+The axis is at +0.28 cm, not at the -0.41 cm that radiograph-mlp (and
+`RotatingMovie.C`) estimate from the sum of the projections and that the
+macro run used: with the body wider than the field, that estimate is off.
+Matching each projection with the mirrored one 180 degrees on gives
++0.16 cm.
+
+**3. The solver amplifies what does not fit.** The DV sequence is
+unconstrained least squares: with 36 angles, the misfit that is left
+(noise, and the paths that are only most likely) grows into streaks along
+the projection directions and into grain, and air gets negative RSP. On the
+digital twin, RMS error against the truth in the body (soft tissue / lung /
+bone), RSP:
+
+| solver | iterations | body | soft tissue | lung | bone | air |
+|---|---|---|---|---|---|---|
+| DV sequence, 3 steps | 14 | 0.057 | 0.036 | 0.059 | 0.023 | 0.049 |
+| DV sequence, 5 steps | 5 | 0.062 | 0.043 | 0.062 | 0.024 | 0.053 |
+| DV sequence, 5 steps | 14 | 0.054 | 0.030 | 0.058 | 0.023 | 0.044 |
+| DV sequence, 8 steps | 7 | 0.060 | 0.035 | 0.064 | 0.026 | 0.049 |
+| OS-SART, RSP >= 0, no TV | 16 | 0.050 | 0.020 | 0.061 | 0.016 | 0.021 |
+| OS-SART, RSP >= 0, TV 0.02 | 16 | 0.043 | 0.017 | 0.056 | 0.015 | 0.019 |
+| **OS-SART, RSP >= 0, TV 0.05** | **16** | **0.040** | **0.018** | **0.053** | **0.018** | **0.019** |
+| OS-SART, RSP >= 0, TV 0.10 | 16 | 0.039 | 0.022 | 0.052 | 0.025 | 0.020 |
+| OS-SART, TV 0.05, relaxation 1.5 | 16 | 0.038 | 0.013 | 0.051 | 0.012 | 0.018 |
+| OS-SART, TV 0.05 | 32 | 0.037 | 0.012 | 0.050 | 0.011 | 0.017 |
+| OS-SART, TV 0.05, 18 subsets | 16 | 0.050 | 0.024 | 0.058 | 0.011 | 0.030 |
+| OS-SART, TV 0.05, 36 subsets | 16 | 0.048 | 0.024 | 0.058 | 0.014 | 0.027 |
+
+OS-SART with RSP >= 0 and total-variation steps of 0.05 is a quarter
+closer to the truth than the best DV sequence (0.040 against 0.054 RSP),
+a third closer than the DV sequence with the 5 iterations that suit the
+real scan (0.062), and has less than half its error in air. Stronger total variation
+starts to blur bone; 18 or 36 subsets (2 or 1 projections each) bias the
+volume upwards (setting negative updates of a single angle to 0 adds
+RSP). Relaxation 1.5 and more iterations converge further on the twin,
+but on the real scan relaxation 1.5 is noisier (0.017 against 0.013 RSP)
+and fits the held-out particles worse, so the defaults stay at relaxation
+1 and 16 iterations.
+
+On the real scan, full volume, central 30 cm:
+
+| | noise in soft tissue, RSP | negative voxels | lung |
+|---|---|---|---|
+| 0.5.0: DV 5 x 7, 150³ grid, field 30 cm, axis 0 | 0.128 | 4.2 % | 0.25 |
+| DV 5 x 5, 250 x 160 x 250 grid, field 32 cm, axis +0.28 cm | 0.029 | 4.8 % | 0.18 |
+| OS-SART, TV 0.05, 16 iterations, the same grid and axis (`config/pct-recon.md`) | 0.012 | 0 | 0.16 |
+
+The held-out check on the full scan is 7.7 mm for the DV sequence and
+8.3 mm for OS-SART: on real data an unconstrained solution fits the
+particles a little better by giving air and lung negative RSP, which makes
+up for paths that are not where the MLP puts them (the slab of `hull = 0`).
+That the held-out WEPL error stays at 7 - 8 mm, against 2.7 mm on the twin,
+says that what limits the volume now is the path model, not the solver.
+
+For the DV sequence of the macros, the best settings on this scan are the
+grid, field and axis above with 5 steps and 5 iterations: the held-out
+check does not improve after iteration 5, while the noise keeps growing.

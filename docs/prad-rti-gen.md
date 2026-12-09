@@ -173,10 +173,10 @@ nothing in the data can tell.
   | `output` | value | Rescale Slope | Rescale Intercept | Rescale Type |
   |---|---|---|---|---|
   | `"rsp"` (default) | the RSP, water = 1 | 0.001 | 0 | `RSP` |
-  | `"hu"` | 1000 × (RSP − 1), water = 0, vacuum = −1000 | 1 | −1000 | `HU` |
+  | `"hu"` | 1000 × RSP, water = 1000, vacuum = 0 | 1 | 0 | `HU` |
 
   `"hu"` is for software that takes every CT for Hounsfield units. These
-  are not Hounsfield units: convert back with `RSP = 1 + HU / 1000`, not
+  are not Hounsfield units: convert back with `RSP = HU / 1000`, not
   with the calibration curve of an x-ray CT.
 * Image Plane module: Pixel Spacing (the voxel size), Slice Thickness, Image
   Orientation and Image Position (Patient), Slice Location.
@@ -224,7 +224,7 @@ Volumes:
 | `volume.slice_axis` | `"y"` | grid axis along which the slices are cut (`x`, `y` or `z`) |
 | `volume.patient_axes` | `["L", "S", "P"]` | where +X, +Y, +Z of the grid point in the patient; one of `L`/`R`, one of `A`/`P`, one of `S`/`I` |
 | `volume.slice_thickness_mm` | `0.0` | slice thickness; `0` = the voxel size |
-| `volume.output` | `"rsp"` | stored value: `rsp`, or `hu` for 1000 × (RSP − 1) |
+| `volume.output` | `"rsp"` | stored value: `rsp`, or `hu` for 1000 × RSP |
 | `volume.rescale_slope` | `0.001` | RSP per stored pixel value; raised (next power of ten, with a warning) if the volume would not fit 16 signed bits |
 | `volume.rescale_type` | `""` → `RSP` / `HU` | Rescale Type (0028,1054) |
 | `volume.window` | `[]` → RSP 0…2 | Window Center / Width, in the stored unit |

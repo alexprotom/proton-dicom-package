@@ -18,6 +18,7 @@
 
 use crate::grid::Grid;
 use crate::tracks::Tracks;
+use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Tracks a job walks.
@@ -25,22 +26,45 @@ const JOB: usize = 1 << 13;
 /// Most memory the per-thread sums of a back projection may take, bytes.
 const SUM_MEMORY: usize = 4 << 30;
 
-/// The projections the solver needs, whatever computes them.
+/// The projections the solvers need, whatever computes them.
+///
+/// A projection runs over a part of the tracks, a range of their numbers:
+/// the whole block for the DV sequence, one subset of it at a time for
+/// OS-SART ([`crate::sart`]). The values of a part are those of its tracks,
+/// in order, the first one at index 0.
 pub trait Projector {
     /// What computes them, for the report.
     fn describe(&self) -> String;
+    /// The number of tracks.
+    fn len(&self) -> usize;
     /// Walk every track once: the number of solved voxels of each, 0 for
     /// a track without any (or one that leaves the grid at the top or the
     /// bottom). The other projections leave those tracks out.
     fn counts(&mut self) -> Result<Vec<u32>, String>;
-    /// `uni * sum(chord * field[voxel])` along every track; 0 for a track
-    /// without voxels.
-    fn forward(&mut self, field: &[f64]) -> Result<Vec<f64>, String>;
-    /// For every voxel, the sum over the tracks through it of `uni * w *
-    /// chord * values[track]`, `w = 1 - j / n` with
+    /// `uni * sum(chord * field[voxel])` along every track of `part`; 0
+    /// for a track without voxels.
+    fn forward_part(&mut self, field: &[f64], part: Range<usize>) -> Result<Vec<f64>, String>;
+    /// For every voxel, the sum over the tracks of `part` through it of
+    /// `uni * w * chord * values[track]`, `w = 1 - j / n` with
     /// `weight_along_track` (j-th of n voxels), else 1. `None`: values of 1
     /// - the weights of the voxels.
-    fn backward(&mut self, values: Option<&[f64]>) -> Result<Vec<f64>, String>;
+    fn backward_part(
+        &mut self,
+        values: Option<&[f64]>,
+        part: Range<usize>,
+    ) -> Result<Vec<f64>, String>;
+
+    /// [`Projector::forward_part`] over all tracks.
+    fn forward(&mut self, field: &[f64]) -> Result<Vec<f64>, String> {
+        let n = self.len();
+        self.forward_part(field, 0..n)
+    }
+
+    /// [`Projector::backward_part`] over all tracks.
+    fn backward(&mut self, values: Option<&[f64]>) -> Result<Vec<f64>, String> {
+        let n = self.len();
+        self.backward_part(values, 0..n)
+    }
 }
 
 /// The constants of a projection.
@@ -89,16 +113,17 @@ impl<'a> Cpu<'a> {
         }
     }
 
-    /// Run `work(job, out)` for the jobs of all tracks on all threads,
-    /// each job filling its part of a vector of one value per track.
+    /// Run `work(track, points)` for the tracks of `part` on all threads:
+    /// one value per track, in order.
     fn per_track<T: Copy + Default + Send>(
         &self,
+        part: Range<usize>,
         work: impl Fn(usize, &mut Vec<[f32; 3]>) -> T + Sync,
     ) -> Vec<T> {
-        let n = self.tracks.len();
+        let n = part.len();
         let parts =
             pdp_core::parallel::run(n.div_ceil(JOB), self.threads, Vec::new, |points, job| {
-                let range = job * JOB..((job + 1) * JOB).min(n);
+                let range = part.start + job * JOB..part.start + ((job + 1) * JOB).min(n);
                 Ok::<_, std::convert::Infallible>(
                     range.map(|k| work(k, points)).collect::<Vec<T>>(),
                 )
@@ -113,18 +138,22 @@ impl Projector for Cpu<'_> {
         format!("CPU, {} threads", self.threads)
     }
 
+    fn len(&self) -> usize {
+        self.tracks.len()
+    }
+
     fn counts(&mut self) -> Result<Vec<u32>, String> {
         let (grid, tracks) = (self.grid, self.tracks);
-        self.counts = self.per_track(|k, points| {
+        self.counts = self.per_track(0..tracks.len(), |k, points| {
             tracks.points_of(k, points);
             grid.walk(points, |_, _| {}).unwrap_or(0)
         });
         Ok(self.counts.clone())
     }
 
-    fn forward(&mut self, field: &[f64]) -> Result<Vec<f64>, String> {
+    fn forward_part(&mut self, field: &[f64], part: Range<usize>) -> Result<Vec<f64>, String> {
         let (grid, tracks, counts, uni) = (self.grid, self.tracks, &self.counts, self.w.uni);
-        Ok(self.per_track(|k, points| {
+        Ok(self.per_track(part, |k, points| {
             if counts[k] == 0 {
                 return 0.0;
             }
@@ -138,13 +167,21 @@ impl Projector for Cpu<'_> {
         }))
     }
 
-    fn backward(&mut self, values: Option<&[f64]>) -> Result<Vec<f64>, String> {
+    fn backward_part(
+        &mut self,
+        values: Option<&[f64]>,
+        part: Range<usize>,
+    ) -> Result<Vec<f64>, String> {
         let (grid, tracks, counts, w) = (self.grid, self.tracks, &self.counts, self.w);
-        let n = tracks.len();
+        let first = part.start;
+        let n = part.len();
         let voxels = grid.voxels();
         let sum_abs: f64 = match values {
-            Some(v) => (0..n).filter(|k| counts[*k] > 0).map(|k| v[k].abs()).sum(),
-            None => (0..n).filter(|k| counts[*k] > 0).count() as f64,
+            Some(v) => (0..n)
+                .filter(|k| counts[first + *k] > 0)
+                .map(|k| v[k].abs())
+                .sum(),
+            None => (0..n).filter(|k| counts[first + *k] > 0).count() as f64,
         };
         let scale = fixed_scale(w.uni, f64::from(grid.pixel), sum_abs);
         // One sum per thread, added up at the end: integers, so in any order.
@@ -161,12 +198,13 @@ impl Projector for Cpu<'_> {
                 if job * JOB >= n {
                     break;
                 }
-                for k in job * JOB..((job + 1) * JOB).min(n) {
+                for i in job * JOB..((job + 1) * JOB).min(n) {
+                    let k = first + i;
                     let nv = counts[k];
                     if nv == 0 {
                         continue;
                     }
-                    let value = values.map_or(1.0, |v| v[k]);
+                    let value = values.map_or(1.0, |v| v[i]);
                     tracks.points_of(k, &mut points);
                     let mut j = 0u32;
                     let _ = grid.walk(&points, |v, chord| {

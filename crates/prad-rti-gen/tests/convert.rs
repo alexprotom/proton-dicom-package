@@ -349,11 +349,11 @@ fn another_iteration_and_the_hu_like_scale_can_be_chosen() {
         &dir,
     );
     let obj = open_file(dir.join("volume").join("volume_0002.dcm")).unwrap();
-    // 1000 x (RSP - 1) = pixel x 1 - 1000: the same pixels as for RSP.
+    // 1000 x RSP = pixel x 1: the same pixels as for RSP, water 1000.
     assert_eq!(floats_of(&obj, tags::RESCALE_SLOPE), [1.0]);
-    assert_eq!(floats_of(&obj, tags::RESCALE_INTERCEPT), [-1000.0]);
+    assert_eq!(floats_of(&obj, tags::RESCALE_INTERCEPT), [0.0]);
     assert_eq!(str_of(&obj, tags::RESCALE_TYPE), "HU");
-    assert_eq!(floats_of(&obj, tags::WINDOW_CENTER), [0.0]);
+    assert_eq!(floats_of(&obj, tags::WINDOW_CENTER), [1000.0]);
     assert_eq!(floats_of(&obj, tags::WINDOW_WIDTH), [2000.0]);
     // Iteration 1, y = 1: RSP = 2.010 + 0.1 x + 0.001 z.
     let px = pixels_of(&obj);

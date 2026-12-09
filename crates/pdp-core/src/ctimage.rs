@@ -7,7 +7,7 @@
 //! the same pixels for both output scales:
 //!
 //! * `rsp`: `RSP = pixel * RescaleSlope` (intercept 0);
-//! * `hu`: `1000 * (RSP - 1) = pixel * (1000 * rescale_slope) - 1000`.
+//! * `hu`: `1000 * RSP = pixel * (1000 * rescale_slope)` (intercept 0).
 //!
 //! Signed, because a reconstruction has negative values (noise around
 //! zero, artefacts) and clipping them would change the image.
@@ -86,7 +86,8 @@ impl Direction {
 pub enum Scale {
     /// The relative stopping power itself (water = 1).
     Rsp,
-    /// 1000 x (RSP - 1): water 0, vacuum -1000, like Hounsfield units.
+    /// 1000 x RSP: water 1000, vacuum 0, in the integer range of
+    /// Hounsfield units for software that takes every CT for them.
     Hu,
 }
 
@@ -419,7 +420,7 @@ pub fn write_ct_series(
 
     let (rescale_slope, rescale_intercept, default_type, default_window) = match series.output {
         Scale::Rsp => (slope, 0.0, "RSP", [1.0, 2.0]),
-        Scale::Hu => (slope * 1000.0, -1000.0, "HU", [0.0, 2000.0]),
+        Scale::Hu => (slope * 1000.0, 0.0, "HU", [1000.0, 2000.0]),
     };
     let rescale_type = if series.rescale_type.is_empty() {
         default_type

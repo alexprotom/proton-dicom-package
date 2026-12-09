@@ -6,7 +6,7 @@ written in Rust. For research and QA - **not a medical device**.
 | tool | does |
 |---|---|
 | [`prad-rti-gen`](docs/prad-rti-gen.md) | converts proton radiography WEPL maps (ROOT `TTree::Scan` text output) into DICOM RT Image files, and reconstructed proton CT volumes (ROOT ntuples with the RSP) into DICOM CT Image series with a chosen slice thickness |
-| [`pct-recon`](docs/pct-recon.md) | reconstructs a proton CT volume from the same lists of particles in one run of the three steps of the ROOT macros - `Filter` (cuts per projection), `Save_MLP_steps` (most likely paths), `DV_Sequence` (iterative least squares) - with the projections on the graphics card (Direct3D 12 / Vulkan / Metal) or on all processors, and writes the relative stopping power as DICOM CT series, one per step of every iteration; configured in Markdown |
+| [`pct-recon`](docs/pct-recon.md) | reconstructs a proton CT volume from the same lists of particles in one run of the three steps of the ROOT macros - `Filter` (cuts per projection), `Save_MLP_steps` (most likely paths), then the solver: OS-SART with RSP >= 0 and total-variation steps (default), or the macros' `DV_Sequence` - with the projections on the graphics card (Direct3D 12 / Vulkan / Metal) or on all processors, and writes the relative stopping power as DICOM CT series, one per iteration; configured in Markdown |
 | [`radiograph-mlp`](docs/radiograph-mlp.md) | reconstructs proton radiographs from the list of measured particles (ROOT ntuple of WEPLator) - every particle placed where its most likely path crosses the image plane, as the ROOT macros `Radiograph_MLP.C` and `RotatingMovie.C` do: one radiograph per file, or one per angle of a turning object with an estimate of the rotation axis - and writes them as DICOM RT Images and, on request, PNG pictures; multithreaded, configured in Markdown |
 
 More tools for proton radiographs and CT will join them; they share one
@@ -55,7 +55,7 @@ prad-rti-gen RG_Output_*.txt -o dicom      # one RT Image per projection, one se
 prad-rti-gen RSP_7.root -o dicom --slice-thickness 3   # proton CT volume -> CT series in 3 mm slices
 radiograph-mlp WEPLator.root --geometry Geometry.md --png -o dicom    # particles -> radiograph (RT Image + picture)
 radiograph-mlp scan.root --angle-step 10 --deg-per-time 10 -o dicom    # a turning object -> one radiograph per 10 degrees
-pct-recon scan.root -o dicom               # the same scan -> proton CT, one CT series per step and iteration (GPU)
+pct-recon scan.root -o dicom               # the same scan -> proton CT, one CT series per iteration (GPU)
 ```
 
 ## Repository

@@ -32,6 +32,10 @@ pub struct Settings {
     /// Call back with the volume after every step, not only after the
     /// last step of an iteration.
     pub every_step: bool,
+    /// After every iteration: RSP >= 0 and total-variation steps, not in
+    /// the macros. When anything is done, the next iteration starts from
+    /// the update map of the residuals of the changed volume.
+    pub after: crate::tv::Superiorization,
 }
 
 /// The figures `DV_Sequence.C` prints after every iteration.
@@ -199,8 +203,15 @@ pub fn run(
         reduced: Vec::new(),
     };
 
+    let crossed: Vec<bool> = weight.iter().map(|w| *w > 0.0).collect();
     let n = s.steps;
+    let floor = if s.after.non_negative {
+        0.0
+    } else {
+        f64::NEG_INFINITY
+    };
     for iteration in 1..=s.iterations {
+        let before = s.after.active().then(|| rsp.clone());
         let dv_chi2 = iteration % 2 == 1;
         // P[0] = dp, V[0] = dv; then P[h] = F V[h-1], V[h] = B P[h] / weight.
         let mut p_dirs: Vec<Vec<f64>> = Vec::with_capacity(n + 1);
@@ -245,6 +256,11 @@ pub fn run(
                         *r += kh * v;
                     }
                 }
+                for (r, c) in partial.iter_mut().zip(&crossed) {
+                    if *c {
+                        *r = r.max(floor);
+                    }
+                }
                 volume(iteration, m, &partial)?;
             }
         }
@@ -263,6 +279,10 @@ pub fn run(
         }
         drop(v_dirs);
         drop(p_dirs);
+        if let Some(before) = &before {
+            progress(&format!("iteration {iteration}, constraints"));
+            s.after.apply(&mut rsp, before, &crossed, v_count);
+        }
         volume(iteration, n, &rsp)?;
 
         // The residuals of the new volume.
@@ -274,14 +294,26 @@ pub fn run(
             .zip(&valid)
             .map(|((f, w), v)| if *v { f - uni * f64::from(*w) } else { 0.0 })
             .collect();
-        dv = new_dv;
+        dv = if before.is_some() {
+            // The volume is not where the directions took it: the update
+            // map of its own residuals.
+            let mut fresh = proj.backward(Some(&dp))?;
+            for (d, w) in fresh.iter_mut().zip(&weight) {
+                if *w > 0.0 {
+                    *d /= w;
+                }
+            }
+            fresh
+        } else {
+            new_dv
+        };
         summary.stats.push(figures(iteration, &dp, &dv));
     }
     Ok(summary)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -305,14 +337,17 @@ mod tests {
     }
 
     /// A projector on an explicit matrix: tracks x voxels of chords.
-    struct Matrix {
-        chords: Vec<Vec<f64>>,
-        uni: f64,
+    pub(crate) struct Matrix {
+        pub(crate) chords: Vec<Vec<f64>>,
+        pub(crate) uni: f64,
     }
 
     impl Projector for Matrix {
         fn describe(&self) -> String {
             "matrix".into()
+        }
+        fn len(&self) -> usize {
+            self.chords.len()
         }
         fn counts(&mut self) -> Result<Vec<u32>, String> {
             Ok(self
@@ -321,16 +356,23 @@ mod tests {
                 .map(|r| r.iter().filter(|c| **c > 0.0).count() as u32)
                 .collect())
         }
-        fn forward(&mut self, field: &[f64]) -> Result<Vec<f64>, String> {
-            Ok(self
-                .chords
+        fn forward_part(
+            &mut self,
+            field: &[f64],
+            part: std::ops::Range<usize>,
+        ) -> Result<Vec<f64>, String> {
+            Ok(self.chords[part]
                 .iter()
                 .map(|r| self.uni * dot(r, field))
                 .collect())
         }
-        fn backward(&mut self, values: Option<&[f64]>) -> Result<Vec<f64>, String> {
+        fn backward_part(
+            &mut self,
+            values: Option<&[f64]>,
+            part: std::ops::Range<usize>,
+        ) -> Result<Vec<f64>, String> {
             let mut out = vec![0.0; self.chords[0].len()];
-            for (i, r) in self.chords.iter().enumerate() {
+            for (i, r) in self.chords[part].iter().enumerate() {
                 let v = values.map_or(1.0, |v| v[i]);
                 for (o, c) in out.iter_mut().zip(r) {
                     *o += self.uni * c * v;
@@ -364,6 +406,14 @@ mod tests {
             nz: 2,
             report: (0, 0),
             every_step: true,
+            after: crate::tv::Superiorization {
+                non_negative: false,
+                steps: 0,
+                weight: 0.0,
+                dims: [2, 1, 2],
+                inside: vec![true; 4],
+                threads: 1,
+            },
         };
         let mut seen = Vec::new();
         let mut last = Vec::new();

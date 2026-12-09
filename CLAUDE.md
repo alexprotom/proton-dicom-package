@@ -193,9 +193,26 @@ installation. CI runs it on a throw-away runner.
   `frac = 1`, run as one command: particles -> `filter.rs` (slab entry and
   exit, MLP at the rotation axis, cuts per projection) -> `tracks.rs` (MLP
   polyline per particle of a block, turned into the object frame, cut to
-  the grid plus 1 mm, 16-bit points of 10 um) -> `solver.rs` (DV sequence in
-  double precision) -> `output.rs` (mean of the blocks, one CT series per
-  step of every iteration via `pdp_core::ctimage`).
+  the grid plus 1 mm, 16-bit points of 10 um) -> `sart.rs` (OS-SART, the
+  default) or `solver.rs` (the macros' DV sequence), both in double
+  precision -> `output.rs` (mean of the blocks, one CT series per
+  iteration - per step of every iteration for the DV sequence - via
+  `pdp_core::ctimage`).
+* Two solvers, `[reconstruction] algorithm`. `"dv"` is the port of the
+  macros; `the_volume_is_the_one_of_the_macro` runs it as the macros do
+  (`non_negative = false`, `tv_steps = 0`). `"sart"` is not in the macros:
+  OS-SART over subsets of interleaved projections (`tracks::trace_subsets`
+  puts a subset's tracks next to each other, `Gpu::new` never lets a chunk
+  span two subsets, so `forward_part` / `backward_part` project one
+  subset), RSP >= 0, and total-variation superiorization
+  (`tv::Superiorization`, which the DV sequence can use too). Its defaults
+  were chosen on the lungs scan with a digital twin (docs/pct-recon.md,
+  "Choosing the settings"); change them only with such a comparison.
+* Before block 2 is solved, the volumes of block 1 are projected along
+  block 2's tracks (`held_out` in `main.rs`): the WEPL error on particles
+  the volume has not seen. It is the measure for settings on real data
+  (the rotation axis of the lungs scan was found with it); a block's own
+  sigma_P is optimistic.
 * `pct-recon.md` is the compiled-in default configuration *and* the
   `--init-config` template, same rules as radiograph-mlp's (template,
   struct with `deny_unknown_fields`, `Config::validate`, `docs/pct-recon.md`,

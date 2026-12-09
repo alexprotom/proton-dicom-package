@@ -27,11 +27,13 @@ mod gpu;
 mod grid;
 mod output;
 mod project;
+mod sart;
 mod solver;
 mod tracks;
+mod tv;
 
 use clap::Parser;
-use config::{Config, Device};
+use config::{Algorithm, Config, Device};
 use pdp_core::dicom;
 use pdp_core::parallel;
 use std::path::{Path, PathBuf};
@@ -73,7 +75,12 @@ struct Cli {
     #[arg(long, value_name = "FILE")]
     geometry: Option<PathBuf>,
 
-    /// Directions per iteration (default: reconstruction.steps)
+    /// Solver: dv (the DV sequence of the macros) or sart (OS-SART with
+    /// total-variation superiorization) (default: reconstruction.algorithm)
+    #[arg(long, value_name = "NAME")]
+    algorithm: Option<String>,
+
+    /// Directions per iteration of the DV sequence (default: reconstruction.steps)
     #[arg(long, value_name = "N")]
     steps: Option<u32>,
 
@@ -122,6 +129,13 @@ impl Cli {
                 "gpu" => Device::Gpu,
                 "cpu" => Device::Cpu,
                 _ => return Err(format!("--device {d}: gpu or cpu")),
+            };
+        }
+        if let Some(a) = &self.algorithm {
+            cfg.reconstruction.algorithm = match a.to_ascii_lowercase().as_str() {
+                "dv" => Algorithm::Dv,
+                "sart" => Algorithm::Sart,
+                _ => return Err(format!("--algorithm {a}: dv or sart")),
             };
         }
         if let Some(n) = self.steps {
@@ -214,6 +228,103 @@ fn seconds(t: Instant) -> String {
         format!("{s:.1} s")
     } else {
         format!("{:.1} min", s / 60.0)
+    }
+}
+
+/// How well the volumes of the first block predict the WEPL of the
+/// particles of the second, which the first never saw: the RMS of WEPL -
+/// sum(chord x RSP) over those tracks, for the volume of every iteration.
+/// Unlike sigma_P of a block's own tracks it grows again when an iteration
+/// fits noise, so it shows how many iterations are worth it.
+fn held_out(
+    proj: &mut dyn project::Projector,
+    wepl: &[f32],
+    volumes: &output::Volumes,
+    uni: f64,
+    progress: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    progress("check against the volumes of block 1");
+    let counts = proj.counts()?;
+    let mut line = String::new();
+    for key in volumes.iteration_keys() {
+        let Some(rsp) = volumes.mean_so_far(key) else {
+            continue;
+        };
+        let forward = proj.forward(&rsp)?;
+        let (mut sum, mut n) = (0.0f64, 0u64);
+        for ((f, w), c) in forward.iter().zip(wepl).zip(&counts) {
+            if *c > 0 {
+                let d = f64::from(*w) - f / uni;
+                sum += d * d;
+                n += 1;
+            }
+        }
+        line.push_str(&format!(
+            " {}: {:.3}",
+            key.iteration,
+            10.0 * (sum / n.max(1) as f64).sqrt()
+        ));
+    }
+    println!(
+        "\r   held-out check, RMS WEPL - projection of block 1's volume over block 2's \
+         tracks, mm, by iteration:{line}"
+    );
+    Ok(())
+}
+
+/// The figures of a block's DV sequence.
+fn report_dv(summary: &solver::Summary, settings: &solver::Settings, took: String) {
+    println!(
+        "\r   {} tracks cross {} voxels {} times | {took}                    ",
+        grouped(summary.tracks),
+        grouped(summary.voxels),
+        grouped(summary.crossings),
+    );
+    println!(
+        "   {:>9} {:>11} {:>11} {:>11} {:>15} {:>15}",
+        "iteration", "sigma_P mm", "sigma_V mm", "RMS dV mm", "pChi2 cm2", "vChi2 cm2"
+    );
+    for s in &summary.stats {
+        println!(
+            "   {:>9} {:>11.4} {:>11.5} {:>11.5} {:>15.6e} {:>15.6e}",
+            s.iteration,
+            10.0 * s.sigma_p,
+            10.0 * s.sigma_v,
+            10.0 * s.rms_dv,
+            s.p_chi2,
+            s.v_chi2
+        );
+    }
+    for (it, used) in &summary.reduced {
+        println!(
+            "   note: iteration {it} used {used} of {} directions (the others were not \
+             independent of them)",
+            settings.steps
+        );
+    }
+}
+
+/// The figures of a block's OS-SART.
+fn report_sart(summary: &sart::Summary, took: String) {
+    println!(
+        "\r   {} tracks cross {} voxels {} times | {took}                    ",
+        grouped(summary.tracks),
+        grouped(summary.voxels),
+        grouped(summary.crossings),
+    );
+    println!(
+        "   {:>9} {:>11} {:>13} {:>13} {:>11}",
+        "iteration", "sigma_P mm", "RMS data RSP", "RMS TV RSP", "TV/voxel"
+    );
+    for s in &summary.stats {
+        println!(
+            "   {:>9} {:>11.4} {:>13.6} {:>13.6} {:>11.6}",
+            s.iteration,
+            10.0 * s.sigma_p,
+            s.data_change,
+            s.tv_change,
+            s.tv
+        );
     }
 }
 
@@ -324,7 +435,7 @@ fn run(cli: Cli) -> Result<usize, String> {
     );
     let (low, _) = cfg.box_cm();
     println!(
-        "         Volume: {} x {} x {} voxels of {} cm from ({}, {}, {}) cm, {} | {} steps x {} iterations{}",
+        "         Volume: {} x {} x {} voxels of {} cm from ({}, {}, {}) cm, {} | {}",
         r.voxels[0],
         r.voxels[1],
         r.voxels[2],
@@ -336,12 +447,34 @@ fn run(cli: Cli) -> Result<usize, String> {
             config::Region::Cylinder => "cylinder solved",
             config::Region::All => "every voxel solved",
         },
-        r.steps,
-        r.iterations,
-        if r.weight_along_track {
-            ", weighted along the track"
+        match r.algorithm {
+            Algorithm::Dv => format!(
+                "DV sequence, {} steps x {} iterations{}",
+                r.steps,
+                r.iterations,
+                if r.weight_along_track {
+                    ", weighted along the track"
+                } else {
+                    ""
+                }
+            ),
+            Algorithm::Sart => format!(
+                "OS-SART, {} iterations of {} subsets, relaxation {}",
+                r.iterations, r.subsets, r.relaxation
+            ),
+        }
+    );
+    println!(
+        "         After every iteration: {}{}",
+        if r.non_negative {
+            "RSP >= 0"
         } else {
-            ""
+            "negative RSP kept"
+        },
+        if r.tv_steps > 0 && r.tv_weight > 0.0 {
+            format!(", {} total-variation steps of {}", r.tv_steps, r.tv_weight)
+        } else {
+            ", no total-variation steps".to_string()
         }
     );
     let device = open_gpu(&cfg);
@@ -429,16 +562,39 @@ fn run(cli: Cli) -> Result<usize, String> {
             _ => (0, r.voxels[1] as usize - 1),
         },
         every_step: cfg.output.every_step,
+        after: tv::Superiorization {
+            non_negative: r.non_negative,
+            steps: r.tv_steps as usize,
+            weight: r.tv_weight,
+            dims: r.voxels.map(|n| n as usize),
+            inside: grid.inside.clone(),
+            threads,
+        },
     };
     let weighting = project::Weighting {
         uni: settings.uni,
-        along_track: r.weight_along_track,
+        along_track: r.weight_along_track && r.algorithm == Algorithm::Dv,
+    };
+    let sart_settings = sart::Settings {
+        iterations: r.iterations as usize,
+        uni: settings.uni,
+        relaxation: r.relaxation,
+        after: settings.after.clone(),
     };
     for block in 0..blocks {
         println!();
         let members = tracks::block_of(&filtered, blocks, block);
         let t2 = Instant::now();
-        let (tracks, tn) = tracks::trace(&filtered, &members, &cfg, threads)?;
+        let (tracks, tn, parts) = match r.algorithm {
+            Algorithm::Dv => {
+                let (t, c) = tracks::trace(&filtered, &members, &cfg, threads)?;
+                let n = t.len();
+                (t, c, std::iter::once(0..n).collect())
+            }
+            Algorithm::Sart => {
+                tracks::trace_subsets(&filtered, &members, &cfg, r.subsets as usize, threads)?
+            }
+        };
         println!(
             "2. MLP steps, block {}/{blocks}: {} particles -> {} tracks through the volume \
              (missing it {}, no path {}), {:.1} points per track | {}",
@@ -461,7 +617,8 @@ fn run(cli: Cli) -> Result<usize, String> {
         let mut cpu_projector;
         let projector: &mut dyn project::Projector = match &device {
             Some(d) => {
-                gpu_projector = gpu::Gpu::new(d, &grid, &tracks, weighting)?;
+                let starts: Vec<usize> = parts.iter().map(|p| p.start).collect();
+                gpu_projector = gpu::Gpu::new(d, &grid, &tracks, weighting, &starts)?;
                 &mut gpu_projector
             }
             None => {
@@ -469,53 +626,61 @@ fn run(cli: Cli) -> Result<usize, String> {
                 &mut cpu_projector
             }
         };
-        println!(
-            "3. DV sequence, block {}/{blocks} ({})",
-            block + 1,
-            projector.describe()
-        );
-        let summary = solver::run(
-            projector,
-            &tracks.wepl,
-            &settings,
-            &mut |iteration, step, rsp| {
-                volumes.add(output::Key { iteration, step }, rsp);
-                Ok(())
-            },
-            &mut |what| {
-                use std::io::Write;
-                print!("\r   {what} ({})            ", seconds(t3));
-                let _ = std::io::stdout().flush();
-            },
-        )?;
-        println!(
-            "\r   {} tracks cross {} voxels {} times | {}                    ",
-            grouped(summary.tracks),
-            grouped(summary.voxels),
-            grouped(summary.crossings),
-            seconds(t3)
-        );
-        println!(
-            "   {:>9} {:>11} {:>11} {:>11} {:>15} {:>15}",
-            "iteration", "sigma_P mm", "sigma_V mm", "RMS dV mm", "pChi2 cm2", "vChi2 cm2"
-        );
-        for s in &summary.stats {
-            println!(
-                "   {:>9} {:>11.4} {:>11.5} {:>11.5} {:>15.6e} {:>15.6e}",
-                s.iteration,
-                10.0 * s.sigma_p,
-                10.0 * s.sigma_v,
-                10.0 * s.rms_dv,
-                s.p_chi2,
-                s.v_chi2
-            );
+        let mut progress = |what: &str| {
+            use std::io::Write;
+            print!("\r   {what} ({})            ", seconds(t3));
+            let _ = std::io::stdout().flush();
+        };
+        if block == 1 {
+            held_out(
+                projector,
+                &tracks.wepl,
+                &volumes,
+                settings.uni,
+                &mut progress,
+            )?;
         }
-        for (it, used) in &summary.reduced {
-            println!(
-                "   note: iteration {it} used {used} of {} directions (the others were not \
-                 independent of them)",
-                settings.steps
-            );
+        match r.algorithm {
+            Algorithm::Dv => {
+                println!(
+                    "3. DV sequence, block {}/{blocks} ({})",
+                    block + 1,
+                    projector.describe()
+                );
+                let summary = solver::run(
+                    projector,
+                    &tracks.wepl,
+                    &settings,
+                    &mut |iteration, step, rsp| {
+                        volumes.add(output::Key { iteration, step }, rsp);
+                        Ok(())
+                    },
+                    &mut progress,
+                )?;
+                report_dv(&summary, &settings, seconds(t3));
+            }
+            Algorithm::Sart => {
+                println!(
+                    "3. OS-SART, block {}/{blocks} ({}), {} subsets of {} .. {} tracks",
+                    block + 1,
+                    projector.describe(),
+                    parts.len(),
+                    grouped(parts.iter().map(|p| p.len()).min().unwrap_or(0) as u64),
+                    grouped(parts.iter().map(|p| p.len()).max().unwrap_or(0) as u64)
+                );
+                let summary = sart::run(
+                    projector,
+                    &tracks.wepl,
+                    &parts,
+                    &sart_settings,
+                    &mut |iteration, rsp| {
+                        volumes.add(output::Key { iteration, step: 1 }, rsp);
+                        Ok(())
+                    },
+                    &mut progress,
+                )?;
+                report_sart(&summary, seconds(t3));
+            }
         }
     }
 

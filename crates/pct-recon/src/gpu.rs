@@ -12,6 +12,7 @@ use crate::grid::Grid;
 use crate::project::{Projector, Weighting, fixed_scale};
 use crate::tracks::{Tracks, UNIT_CM};
 use bytemuck::{Pod, Zeroable};
+use std::ops::Range;
 use std::sync::mpsc;
 
 /// Invocations per workgroup, as in the shader.
@@ -277,12 +278,15 @@ pub struct Gpu<'d> {
 }
 
 impl<'d> Gpu<'d> {
-    /// Upload the tracks of a block.
+    /// Upload the tracks of a block. `parts` are the track numbers where
+    /// the parts that are projected on their own begin (the subsets of
+    /// OS-SART; none for the DV sequence): a chunk never spans two parts.
     pub fn new(
         dev: &'d Device,
         grid: &'d Grid,
         tracks: &Tracks,
         w: Weighting,
+        parts: &[usize],
     ) -> Result<Gpu<'d>, String> {
         let voxels = grid.voxels();
         let use_storage = wgpu::BufferUsages::STORAGE;
@@ -304,7 +308,13 @@ impl<'d> Gpu<'d> {
                 .min((dev.max_binding / 4) as usize - 1);
         let mut bounds = vec![0usize];
         let mut first = 0usize;
+        let mut starts = parts.iter().copied().filter(|p| *p > 0).peekable();
         for k in 0..tracks.len() {
+            while starts.next_if(|p| *p < k).is_some() {}
+            if k > first && starts.next_if_eq(&k).is_some() {
+                bounds.push(k);
+                first = k;
+            }
             let points = (tracks.start[k + 1] - tracks.start[first]) as usize;
             if (3 * points).div_ceil(2) > max_words || k + 1 - first > max_tracks {
                 if k == first {
@@ -425,10 +435,43 @@ impl<'d> Gpu<'d> {
         }
     }
 
-    /// One pass of `pipeline` over every chunk.
-    fn pass(&self, pipeline: &wgpu::ComputePipeline, scale: f64, flags: u32) -> Result<(), String> {
+    /// The chunks that make up `part`; an error when a chunk lies only
+    /// partly in it (a part that was not named to [`Gpu::new`]).
+    fn chunks_of(&self, part: &Range<usize>) -> Result<Vec<&Chunk>, String> {
+        let mut out = Vec::new();
+        let mut covered = 0usize;
+        for c in &self.chunks {
+            let end = c.first + c.tracks as usize;
+            if c.first >= part.start && end <= part.end {
+                out.push(c);
+                covered += c.tracks as usize;
+            } else if c.first < part.end && end > part.start {
+                return Err(format!(
+                    "tracks {}..{} are not a part the tracks were uploaded in",
+                    part.start, part.end
+                ));
+            }
+        }
+        if covered != part.len() {
+            return Err(format!(
+                "tracks {}..{} are not on the card",
+                part.start, part.end
+            ));
+        }
+        Ok(out)
+    }
+
+    /// One pass of `pipeline` over the chunks of `part`.
+    fn pass(
+        &self,
+        pipeline: &wgpu::ComputePipeline,
+        scale: f64,
+        flags: u32,
+        part: &Range<usize>,
+    ) -> Result<(), String> {
+        let chunks = self.chunks_of(part)?;
         checked(&self.dev.device, "a projection", || {
-            for chunk in &self.chunks {
+            for chunk in &chunks {
                 self.dev.queue.write_buffer(
                     &chunk.params,
                     0,
@@ -439,7 +482,7 @@ impl<'d> Gpu<'d> {
             {
                 let mut pass = enc.begin_compute_pass(&Default::default());
                 pass.set_pipeline(pipeline);
-                for chunk in &self.chunks {
+                for chunk in &chunks {
                     pass.set_bind_group(0, &chunk.bind, &[]);
                     pass.dispatch_workgroups(chunk.groups.0, chunk.groups.1, 1);
                 }
@@ -448,10 +491,14 @@ impl<'d> Gpu<'d> {
         })
     }
 
-    /// One value per track from the buffers `of` the chunks.
-    fn read_tracks<T: Pod>(&self, of: impl Fn(&Chunk) -> &wgpu::Buffer) -> Result<Vec<T>, String> {
-        let mut out = Vec::with_capacity(self.tracks);
-        for chunk in &self.chunks {
+    /// One value per track of `part` from the buffers `of` its chunks.
+    fn read_tracks<T: Pod>(
+        &self,
+        part: &Range<usize>,
+        of: impl Fn(&Chunk) -> &wgpu::Buffer,
+    ) -> Result<Vec<T>, String> {
+        let mut out = Vec::with_capacity(part.len());
+        for chunk in self.chunks_of(part)? {
             out.extend(self.dev.read::<T>(of(chunk), 4 * u64::from(chunk.tracks))?);
         }
         Ok(out)
@@ -463,26 +510,35 @@ impl Projector for Gpu<'_> {
         format!("GPU, {}", self.dev.name)
     }
 
+    fn len(&self) -> usize {
+        self.tracks
+    }
+
     fn counts(&mut self) -> Result<Vec<u32>, String> {
-        self.pass(&self.dev.count, 1.0, 0)?;
-        self.counts = self.read_tracks(|c| &c.counts)?;
+        let all = 0..self.tracks;
+        self.pass(&self.dev.count, 1.0, 0, &all)?;
+        self.counts = self.read_tracks(&all, |c| &c.counts)?;
         Ok(self.counts.clone())
     }
 
-    fn forward(&mut self, field: &[f64]) -> Result<Vec<f64>, String> {
+    fn forward_part(&mut self, field: &[f64], part: Range<usize>) -> Result<Vec<f64>, String> {
         let f: Vec<f32> = field.iter().map(|v| *v as f32).collect();
         self.dev
             .queue
             .write_buffer(&self.field, 0, bytemuck::cast_slice(&f));
-        self.pass(&self.dev.forward, 1.0, 0)?;
-        let p: Vec<f32> = self.read_tracks(|c| &c.vals)?;
+        self.pass(&self.dev.forward, 1.0, 0, &part)?;
+        let p: Vec<f32> = self.read_tracks(&part, |c| &c.vals)?;
         Ok(p.into_iter().map(f64::from).collect())
     }
 
-    fn backward(&mut self, values: Option<&[f64]>) -> Result<Vec<f64>, String> {
-        let counts = &self.counts;
+    fn backward_part(
+        &mut self,
+        values: Option<&[f64]>,
+        part: Range<usize>,
+    ) -> Result<Vec<f64>, String> {
+        let counts = &self.counts[part.clone()];
         let sum_abs: f64 = match values {
-            Some(v) => (0..self.tracks)
+            Some(v) => (0..part.len())
                 .filter(|k| counts[*k] > 0)
                 .map(|k| f64::from(v[k] as f32).abs())
                 .sum(),
@@ -492,21 +548,22 @@ impl Projector for Gpu<'_> {
         // little headroom for that.
         let scale = fixed_scale(self.w.uni, f64::from(self.grid.pixel), 2.0 * sum_abs);
         if let Some(v) = values {
-            for chunk in &self.chunks {
-                let part: Vec<f32> = v[chunk.first..chunk.first + chunk.tracks as usize]
+            for chunk in self.chunks_of(&part)? {
+                let from = chunk.first - part.start;
+                let mine: Vec<f32> = v[from..from + chunk.tracks as usize]
                     .iter()
                     .map(|x| *x as f32)
                     .collect();
                 self.dev
                     .queue
-                    .write_buffer(&chunk.vals, 0, bytemuck::cast_slice(&part));
+                    .write_buffer(&chunk.vals, 0, bytemuck::cast_slice(&mine));
             }
         }
         let mut enc = self.dev.device.create_command_encoder(&Default::default());
         enc.clear_buffer(&self.acc, 0, None);
         self.dev.queue.submit([enc.finish()]);
         let flags = u32::from(self.w.along_track) | if values.is_none() { 2 } else { 0 };
-        self.pass(&self.dev.backward, scale, flags)?;
+        self.pass(&self.dev.backward, scale, flags, &part)?;
         let words: Vec<u32> = self.dev.read(&self.acc, 8 * self.voxels as u64)?;
         Ok(words
             .chunks_exact(2)
@@ -573,7 +630,7 @@ mod tests {
                 uni: 1.0 / 12.0,
                 along_track,
             };
-            let mut gpu = Gpu::new(&dev, &grid, &tracks, w).unwrap();
+            let mut gpu = Gpu::new(&dev, &grid, &tracks, w, &[]).unwrap();
             let mut cpu = Cpu::new(&grid, &tracks, w, 4);
             let (cg, cc) = (gpu.counts().unwrap(), cpu.counts().unwrap());
             let same = cg.iter().zip(&cc).filter(|(a, b)| a == b).count();
@@ -608,5 +665,46 @@ mod tests {
                 gpu.backward(Some(&values)).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn a_subset_of_the_tracks_is_projected_on_its_own() {
+        let dev = match Device::open() {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("skipped: {e}");
+                return;
+            }
+        };
+        let (grid, tracks) = setup(Region::All);
+        let w = Weighting {
+            uni: 1.0 / 12.0,
+            along_track: false,
+        };
+        let n = tracks.len();
+        let parts = [0..7000, 7000..12345, 12345..n];
+        let starts: Vec<usize> = parts.iter().map(|p| p.start).collect();
+        let mut gpu = Gpu::new(&dev, &grid, &tracks, w, &starts).unwrap();
+        let mut cpu = Cpu::new(&grid, &tracks, w, 4);
+        gpu.counts().unwrap();
+        cpu.counts().unwrap();
+        let field: Vec<f64> = (0..grid.voxels()).map(|v| (v % 7) as f64 * 0.2).collect();
+        let whole = gpu.forward(&field).unwrap();
+        for part in &parts {
+            let fg = gpu.forward_part(&field, part.clone()).unwrap();
+            assert_eq!(fg, whole[part.clone()]);
+            let values: Vec<f64> = (0..part.len()).map(|k| (k as f64 * 0.11).cos()).collect();
+            let bg = gpu.backward_part(Some(&values), part.clone()).unwrap();
+            let bc = cpu.backward_part(Some(&values), part.clone()).unwrap();
+            let size = bc.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+            let worst = bg
+                .iter()
+                .zip(&bc)
+                .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+            assert!(worst <= 1e-4 * size, "{worst} of {size}");
+        }
+        // A range that cuts through a part is refused, not half done.
+        let err = gpu.forward_part(&field, 100..9000).unwrap_err();
+        assert!(err.contains("not a part"), "{err}");
     }
 }
