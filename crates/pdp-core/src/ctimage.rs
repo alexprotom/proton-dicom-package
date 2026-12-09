@@ -3,11 +3,13 @@
 //! stopping power (RSP) of a proton CT, whether prad-rti-gen read it from the
 //! ROOT file of the reconstruction macros or pct-recon reconstructed it.
 //!
-//! The RSP is stored as signed 16-bit pixels, `pixel = RSP / rescale_slope`,
-//! the same pixels for both output scales:
+//! The RSP is stored as signed 16-bit pixels in one of two scales:
 //!
-//! * `rsp`: `RSP = pixel * RescaleSlope` (intercept 0);
-//! * `hu`: `1000 * RSP = pixel * (1000 * rescale_slope)` (intercept 0).
+//! * `hu`: Hounsfield units, `HU = pixel * RescaleSlope` (1 HU, unless the
+//!   volume would not fit; intercept 0) - the HU that the HU-to-RSP
+//!   calibration curve of a planning system ([`HuCurve`]) turns into this
+//!   RSP, so that a planning system with the same curve reads the RSP back;
+//! * `rsp`: the RSP itself, `RSP = pixel * RescaleSlope` (intercept 0).
 //!
 //! Signed, because a reconstruction has negative values (noise around
 //! zero, artefacts) and clipping them would change the image.
@@ -86,9 +88,69 @@ impl Direction {
 pub enum Scale {
     /// The relative stopping power itself (water = 1).
     Rsp,
-    /// 1000 x RSP: water 1000, vacuum 0, in the integer range of
-    /// Hounsfield units for software that takes every CT for them.
+    /// Hounsfield units: the RSP read backwards through a [`HuCurve`].
     Hu,
+}
+
+/// The HU-to-RSP calibration curve of a treatment planning system: points
+/// (HU, RSP), linear in between and, beyond the ends, along the first and
+/// the last segment. A volume of RSP is stored in HU by reading the curve
+/// backwards, so that a planning system with the same curve reads the RSP
+/// back. Both columns rise strictly: otherwise one RSP would have more
+/// than one HU.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HuCurve {
+    hu: Vec<f64>,
+    rsp: Vec<f64>,
+}
+
+impl HuCurve {
+    pub fn new(points: &[[f64; 2]]) -> Result<HuCurve, String> {
+        if points.len() < 2 {
+            return Err("needs at least two points [HU, RSP]".into());
+        }
+        if let Some(p) = points
+            .iter()
+            .find(|p| !p[0].is_finite() || !p[1].is_finite())
+        {
+            return Err(format!("has a point that is not two numbers: {p:?}"));
+        }
+        if let Some(p) = points.iter().find(|p| p[1] < 0.0) {
+            return Err(format!("has a negative RSP: [{}, {}]", p[0], p[1]));
+        }
+        for w in points.windows(2) {
+            if w[1][0] <= w[0][0] || w[1][1] <= w[0][1] {
+                return Err(format!(
+                    "must rise in both HU and RSP from point to point: [{}, {}] is followed by \
+                     [{}, {}]",
+                    w[0][0], w[0][1], w[1][0], w[1][1]
+                ));
+            }
+        }
+        Ok(HuCurve {
+            hu: points.iter().map(|p| p[0]).collect(),
+            rsp: points.iter().map(|p| p[1]).collect(),
+        })
+    }
+
+    /// The HU whose RSP is `rsp`: the curve read backwards.
+    pub fn hu(&self, rsp: f64) -> f64 {
+        along(&self.rsp, &self.hu, rsp)
+    }
+
+    /// The RSP of `hu`, as a planning system with this curve reads it.
+    pub fn rsp(&self, hu: f64) -> f64 {
+        along(&self.hu, &self.rsp, hu)
+    }
+}
+
+/// `y` at `x` on the polyline through the points `(xs, ys)`, `xs` rising,
+/// extended beyond its ends along the first and the last segment.
+fn along(xs: &[f64], ys: &[f64], x: f64) -> f64 {
+    // The segment that ends at the first point above x, kept on the curve.
+    let k = xs.partition_point(|&p| p <= x).clamp(1, xs.len() - 1);
+    let (x0, x1, y0, y1) = (xs[k - 1], xs[k], ys[k - 1], ys[k]);
+    y0 + (x - x0) * (y1 - y0) / (x1 - x0)
 }
 
 /// A slice thickness is 0 (the voxel size) or a positive, finite length.
@@ -312,12 +374,16 @@ pub fn slice(vol: &Volume, layout: &Layout, thickness_mm: f64) -> Result<Slices,
 /// What a CT series says about itself besides its slices.
 pub struct Series<'a> {
     pub output: Scale,
-    /// RSP per pixel value; raised to the next power of ten that fits when
-    /// the volume would not fit into 16 signed bits.
+    /// The HU-to-RSP calibration curve, points [HU, RSP], for `Scale::Hu`.
+    pub hu_to_rsp: &'a [[f64; 2]],
+    /// RSP per pixel value for `Scale::Rsp` (HU are stored as 1 HU per
+    /// pixel value); either is raised to the next power of ten that fits
+    /// when the volume would not fit into 16 signed bits.
     pub rescale_slope: f64,
     /// Rescale Type (0028,1054); empty: "RSP" / "HU".
     pub rescale_type: &'a str,
-    /// Display window [centre, width] in the stored unit; empty: RSP 0..2.
+    /// Display window [centre, width] in the stored unit; empty: RSP 0..2,
+    /// HU -1000..1000.
     pub window: &'a [f64],
     /// Patient Position (0018,5100).
     pub patient_position: &'a str,
@@ -334,7 +400,7 @@ pub struct Summary {
     /// Smallest and largest RSP in the slices.
     pub min: f64,
     pub max: f64,
-    /// RSP per pixel value that was used.
+    /// RSP or HU per pixel value that was used.
     pub slope: f64,
     pub slope_increased: bool,
 }
@@ -368,8 +434,8 @@ pub fn existing_slices(dir: &Path, stem: &str) -> Result<Vec<PathBuf>, String> {
         .collect())
 }
 
-/// RSP per pixel value: the configured one, or - when the volume does not
-/// fit into 16 signed bits with it - the next power of ten that does.
+/// RSP or HU per pixel value: the configured one, or - when the volume does
+/// not fit into 16 signed bits with it - the next power of ten that does.
 fn fit_slope(configured: f64, min: f64, max: f64) -> (f64, bool) {
     let fits = |slope: f64| {
         (max / slope).round() <= f64::from(i16::MAX) && (min / slope).round() >= f64::from(i16::MIN)
@@ -416,12 +482,20 @@ pub fn write_ct_series(
             .copied()
             .fold(f32::NEG_INFINITY, f32::max),
     );
-    let (slope, slope_increased) = fit_slope(series.rescale_slope, min, max);
-
-    let (rescale_slope, rescale_intercept, default_type, default_window) = match series.output {
-        Scale::Rsp => (slope, 0.0, "RSP", [1.0, 2.0]),
-        Scale::Hu => (slope * 1000.0, 0.0, "HU", [1000.0, 2000.0]),
+    // The stored quantity: the RSP, or the HU the curve gives it. The curve
+    // rises, so the extremes of the HU are those of the RSP.
+    let curve = match series.output {
+        Scale::Rsp => None,
+        Scale::Hu => {
+            Some(HuCurve::new(series.hu_to_rsp).map_err(|e| format!("the HU-to-RSP curve {e}"))?)
+        }
     };
+    let stored = |rsp: f64| curve.as_ref().map_or(rsp, |c| c.hu(rsp));
+    let (configured, default_type, default_window) = match series.output {
+        Scale::Rsp => (series.rescale_slope, "RSP", [1.0, 2.0]),
+        Scale::Hu => (1.0, "HU", [0.0, 2000.0]),
+    };
+    let (slope, slope_increased) = fit_slope(configured, stored(min), stored(max));
     let rescale_type = if series.rescale_type.is_empty() {
         default_type
     } else {
@@ -450,7 +524,7 @@ pub fn write_ct_series(
         for v in &slices.data[k * per_slice..(k + 1) * per_slice] {
             // `fit_slope` made sure of the range; the conversion saturates
             // rather than wraps should that ever not hold.
-            let p = (f64::from(*v) / slope).round() as i16;
+            let p = (stored(f64::from(*v)) / slope).round() as i16;
             bytes.extend_from_slice(&p.to_le_bytes());
         }
 
@@ -500,8 +574,8 @@ pub fn write_ct_series(
         s(tags::IMAGE_TYPE, VR::CS, "DERIVED\\SECONDARY\\AXIAL");
         s(tags::KVP, VR::DS, "");
         s(tags::ACQUISITION_NUMBER, VR::IS, "");
-        s(tags::RESCALE_INTERCEPT, VR::DS, &ds(rescale_intercept));
-        s(tags::RESCALE_SLOPE, VR::DS, &ds(rescale_slope));
+        s(tags::RESCALE_INTERCEPT, VR::DS, "0");
+        s(tags::RESCALE_SLOPE, VR::DS, &ds(slope));
         s(tags::RESCALE_TYPE, VR::LO, rescale_type);
 
         // VOI LUT
@@ -803,5 +877,55 @@ mod tests {
         assert_eq!(fit_slope(0.001, -4000.0, 12.0), (1.0, true));
         let (slope, increased) = fit_slope(0.002, 0.0, 70.0);
         assert!(increased && (70.0 / slope).round() <= 32767.0, "{slope}");
+    }
+
+    #[test]
+    fn the_curve_is_read_backwards_between_and_beyond_its_points() {
+        let curve = HuCurve::new(&[[-1000.0, 0.0], [0.0, 1.0], [1000.0, 1.5]]).unwrap();
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        for (rsp, hu) in [(0.0, -1000.0), (0.5, -500.0), (1.0, 0.0), (1.25, 500.0)] {
+            assert!(close(curve.hu(rsp), hu), "RSP {rsp}: {}", curve.hu(rsp));
+            assert!(close(curve.rsp(hu), rsp), "HU {hu}: {}", curve.rsp(hu));
+        }
+        // Beyond the ends along the first and the last segment.
+        assert!(close(curve.hu(-0.1), -1100.0));
+        assert!(close(curve.hu(2.0), 2000.0));
+        assert!(close(curve.rsp(3000.0), 2.5));
+    }
+
+    #[test]
+    fn a_planning_system_with_the_same_curve_reads_the_rsp_back() {
+        // The curve of the TOPAS Schneider conversion (the default).
+        let curve = HuCurve::new(&[
+            [-1000.0, 0.0101],
+            [-120.0, 0.8836],
+            [40.0, 1.0444],
+            [2000.0, 2.0369],
+            [2995.0, 2.5713],
+        ])
+        .unwrap();
+        assert!(curve.hu(1.0).abs() < 5.0, "water {}", curve.hu(1.0));
+        // Stored as whole HU, the RSP comes back to within half an HU of the
+        // steepest segment (0.1608 RSP over 160 HU).
+        for i in 0..=3000 {
+            let rsp = f64::from(i) * 0.001;
+            let back = curve.rsp(curve.hu(rsp).round());
+            assert!((back - rsp).abs() <= 0.000503, "RSP {rsp}: {back}");
+        }
+    }
+
+    #[test]
+    fn a_curve_that_does_not_rise_in_both_columns_is_refused() {
+        for (points, expected) in [
+            (vec![[0.0, 1.0]], "at least two points"),
+            (vec![[0.0, 1.0], [0.0, 1.1]], "must rise"),
+            (vec![[0.0, 1.0], [100.0, 1.0]], "must rise"),
+            (vec![[0.0, 1.0], [-100.0, 1.1]], "must rise"),
+            (vec![[-1000.0, -0.1], [0.0, 1.0]], "negative RSP"),
+            (vec![[0.0, f64::NAN], [100.0, 1.0]], "not two numbers"),
+        ] {
+            let err = HuCurve::new(&points).unwrap_err();
+            assert!(err.contains(expected), "{points:?}: {err}");
+        }
     }
 }

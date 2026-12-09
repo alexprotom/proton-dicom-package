@@ -72,6 +72,8 @@ pub struct VolumeCfg {
     /// 0: the voxel size.
     pub slice_thickness_mm: f64,
     pub output: Scale,
+    /// HU-to-RSP calibration curve for `output = "hu"`: points [HU, RSP].
+    pub hu_to_rsp: Vec<[f64; 2]>,
     pub rescale_slope: f64,
     pub rescale_type: String,
     pub window: Vec<f64>,
@@ -162,6 +164,8 @@ impl VolumeCfg {
         if !self.rescale_slope.is_finite() || self.rescale_slope <= 0.0 {
             return Err("volume.rescale_slope must be > 0".into());
         }
+        pdp_core::ctimage::HuCurve::new(&self.hu_to_rsp)
+            .map_err(|e| format!("volume.hu_to_rsp {e}"))?;
         finite("volume.window", &self.window)?;
         if !matches!(self.window.len(), 0 | 2) {
             return Err("volume.window must be [] or [centre, width]".into());
@@ -187,7 +191,9 @@ mod tests {
             cfg.volume.patient_axes,
             [Direction::L, Direction::S, Direction::P]
         );
-        assert_eq!(cfg.volume.output, Scale::Rsp);
+        assert_eq!(cfg.volume.output, Scale::Hu);
+        let curve = pdp_core::ctimage::HuCurve::new(&cfg.volume.hu_to_rsp).unwrap();
+        assert!(curve.hu(1.0).abs() < 5.0, "water {} HU", curve.hu(1.0));
     }
 
     #[test]
@@ -270,6 +276,11 @@ mod tests {
                 "volume.rescale_slope",
             ),
             (
+                "curve.toml",
+                "[volume]\nhu_to_rsp = [[0.0, 1.0], [100.0, 0.9]]\n",
+                "volume.hu_to_rsp must rise",
+            ),
+            (
                 "axes.toml",
                 "[volume]\npatient_axes = [\"L\", \"R\", \"S\"]\n",
                 "volume.patient_axes",
@@ -303,12 +314,12 @@ mod tests {
         let p = dir.join("volume-ok.toml");
         std::fs::write(
             &p,
-            "[volume]\nslice_axis = \"z\"\npatient_axes = [\"R\", \"A\", \"S\"]\noutput = \"hu\"\n",
+            "[volume]\nslice_axis = \"z\"\npatient_axes = [\"R\", \"A\", \"S\"]\noutput = \"rsp\"\n",
         )
         .unwrap();
         let cfg = Config::load(&p).unwrap();
         assert_eq!(cfg.volume.slice_axis, Axis::Z);
-        assert_eq!(cfg.volume.output, Scale::Hu);
+        assert_eq!(cfg.volume.output, Scale::Rsp);
         assert_eq!(cfg.volume.patient_axes[0], Direction::R);
     }
 }

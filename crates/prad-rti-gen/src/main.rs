@@ -164,7 +164,7 @@ fn convert_volume(
         slices.pixel_mm,
         match cfg.volume.output {
             config::Scale::Rsp => format!("RSP {}", s.slope),
-            config::Scale::Hu => format!("{} HU-like units, 1000 x RSP,", s.slope * 1000.0),
+            config::Scale::Hu => format!("{} HU", s.slope),
         }
     );
     if !old.is_empty() {
@@ -182,7 +182,7 @@ fn convert_volume(
     }
     if s.slope_increased {
         println!(
-            "        warning: rescale_slope raised to {} to fit 16 bits",
+            "        warning: the rescale slope raised to {} to fit 16 bits",
             s.slope
         );
     }
@@ -256,7 +256,7 @@ fn run(cli: Cli) -> Result<usize, String> {
             v.patient_axes[2],
             match v.output {
                 config::Scale::Rsp => "RSP",
-                config::Scale::Hu => "1000 x RSP",
+                config::Scale::Hu => "HU (volume.hu_to_rsp)",
             }
         );
     }

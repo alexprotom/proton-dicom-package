@@ -191,10 +191,11 @@ prad-rti-gen.
 | `slice_axis` | "y" | axis of the grid along which the volume is cut into slices: `"x"`, `"y"` or `"z"` |
 | `patient_axes` | ["L", "S", "P"] | where the +x, +y and +z axes of the grid point in the patient: L left, R right, A anterior, P posterior, S superior (head), I inferior (feet). Check against a known structure: a wrong entry gives a mirrored patient that still looks like a patient |
 | `slice_thickness_mm` | 0.0 | slice thickness, mm; `0` = the voxel size. A slice is the mean of the volume over its thickness |
-| `output` | "rsp" | `"rsp"`: the RSP itself (water 1); `"hu"`: 1000 x RSP (water 1000, air 0), for software that takes every CT for Hounsfield units; RSP = HU / 1000 |
-| `rescale_slope` | 0.001 | RSP per stored 16-bit pixel value; raised (next power of ten, with a warning) if the volume would not fit |
+| `output` | "hu" | `"hu"`: Hounsfield units, 1 HU per pixel value, Rescale Type HU - the HU that `hu_to_rsp` turns into the reconstructed RSP, so a planning system with that curve reads the RSP back. `"rsp"`: the RSP itself (water 1), Rescale Type RSP, for software that reads the Rescale Type - a CT viewer takes it for HU and shows 0 to 2 |
+| `hu_to_rsp` | [[-1000.0, 0.0101], [-120.0, 0.8836], [40.0, 1.0444], [2000.0, 2.0369], [2995.0, 2.5713]] | HU-to-RSP calibration curve for `"hu"`: points [HU, RSP], both rising; read backwards, linear between the points and along the first and last segment beyond them. Put the curve of your planning system here. Default: the TOPAS Schneider conversion of the simulation workflow of the test data (ts_HUtoMaterialSchneider.topas, to 0.002 RSP) - water -4 HU, air -1010 HU, lung RSP 0.3 at -710 HU, bone RSP 1.53 at 1000 HU (docs/pct-recon.md, "Hounsfield units") |
+| `rescale_slope` | 0.001 | RSP per stored 16-bit pixel value for `"rsp"` (`"hu"` stores 1 HU per value); raised (next power of ten, with a warning) if the volume would not fit |
 | `rescale_type` | "" | Rescale Type (0028,1054); `""` = `"RSP"` / `"HU"` |
-| `window` | [] | display window [centre, width] in the stored unit; `[]` = RSP 0 to 2 |
+| `window` | [] | display window [centre, width] in the stored unit; `[]` = RSP 0 to 2, HU -1000 to 1000 |
 | `patient_position` | "HFS" | Patient Position (0018,5100), e.g. HFS (head first supine); may be empty |
 | `series_number` | 2 | Series Number of the first series; the next ones count up |
 | `series_description` | "Proton CT (RSP)" | Series Description; the iteration and step are added |

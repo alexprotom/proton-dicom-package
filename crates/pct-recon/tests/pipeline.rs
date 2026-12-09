@@ -67,6 +67,13 @@ fn run(dir: &Path, extra: &[&str]) -> String {
 }
 
 /// A series as a volume `[x][y][z]` of RSP, and its first file.
+/// The HU-to-RSP curve of the compiled-in configuration.
+fn default_curve() -> pdp_core::ctimage::HuCurve {
+    let table = pdp_core::config::parse_markdown(include_str!("../pct-recon.md")).unwrap();
+    let points: Vec<[f64; 2]> = table["volume"]["hu_to_rsp"].clone().try_into().unwrap();
+    pdp_core::ctimage::HuCurve::new(&points).unwrap()
+}
+
 fn volume(folder: &Path) -> (Vec<f64>, dicom_object::DefaultDicomObject) {
     let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
         .unwrap()
@@ -84,6 +91,15 @@ fn volume(folder: &Path) -> (Vec<f64>, dicom_object::DefaultDicomObject) {
             .unwrap()
             .to_float64()
             .unwrap();
+        // The default output stores HU: the RSP comes back through the
+        // curve, as a planning system with that curve reads it.
+        let rescale_type = obj.element(tags::RESCALE_TYPE).unwrap().to_str().unwrap();
+        let curve = default_curve();
+        let to_rsp = |stored: f64| match rescale_type.trim() {
+            "HU" => curve.rsp(stored),
+            "RSP" => stored,
+            other => panic!("Rescale Type {other}"),
+        };
         let bytes = obj.element(tags::PIXEL_DATA).unwrap().to_bytes().unwrap();
         let px: Vec<i16> = bytes
             .chunks_exact(2)
@@ -92,7 +108,7 @@ fn volume(folder: &Path) -> (Vec<f64>, dicom_object::DefaultDicomObject) {
         // Transverse slices from the feet up (y), rows z, columns x.
         for z in 0..nz {
             for x in 0..nx {
-                v[(x * ny + k) * nz + z] = f64::from(px[z * nx + x]) * slope;
+                v[(x * ny + k) * nz + z] = to_rsp(f64::from(px[z * nx + x]) * slope);
             }
         }
         if k == 0 {

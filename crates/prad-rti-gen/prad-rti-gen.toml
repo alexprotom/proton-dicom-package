@@ -127,21 +127,35 @@ patient_axes = ["L", "S", "P"]
 slice_thickness_mm = 0.0
 
 # What the stored values are:
-#   "rsp" -> the RSP itself (water = 1):          RSP = pixel * RescaleSlope
-#   "hu"  -> 1000 * RSP, water 1000, vacuum 0, for software that takes
-#            every CT for Hounsfield units. Convert back with RSP = HU/1000,
-#            not with the calibration curve of an x-ray CT.
-output = "rsp"
+#   "hu"  -> Hounsfield units, 1 HU per pixel value, Rescale Type HU: the
+#            HU that the calibration curve hu_to_rsp below turns into the
+#            RSP, so that a planning system with the same curve reads the
+#            RSP back.
+#   "rsp" -> the RSP itself (water = 1), Rescale Type RSP, for software
+#            that reads the Rescale Type: RSP = pixel * RescaleSlope. A CT
+#            viewer takes it for HU and shows 0..2.
+output = "hu"
 
-# RSP per stored 16-bit (signed) pixel value: 0.001 -> RSP up to +-32.767.
-# Increased automatically (next power of ten, with a warning) if the volume
-# would not fit. With output = "hu" the Rescale Slope tag is 1000 times this.
+# HU-to-RSP calibration curve for output = "hu": points [HU, RSP], both
+# rising. The RSP is read backwards: linear between the points, and along
+# the first and the last segment beyond them. Put the curve of your
+# planning system here. The default is the TOPAS Schneider conversion of
+# the simulation workflow of the test data (ts_HUtoMaterialSchneider.topas,
+# density corrected to the XiO planning system), to 0.002 RSP: water -4 HU,
+# air -1010 HU, lung RSP 0.3 at -710 HU, bone RSP 1.53 at 1000 HU.
+hu_to_rsp = [[-1000.0, 0.0101], [-120.0, 0.8836], [40.0, 1.0444], [2000.0, 2.0369], [2995.0, 2.5713]]
+
+# RSP per stored 16-bit (signed) pixel value for output = "rsp": 0.001 ->
+# RSP up to +-32.767 (output = "hu" stores 1 HU per value). Increased
+# automatically (next power of ten, with a warning) if the volume would
+# not fit.
 rescale_slope = 0.001
 
 # Rescale Type (0028,1054). Leave empty for "RSP" / "HU".
 rescale_type = ""
 
-# Display window [centre, width] in the stored unit. Empty [] -> RSP 0..2.
+# Display window [centre, width] in the stored unit. Empty [] -> RSP 0..2,
+# HU -1000..1000.
 window = []
 
 # Patient Position (0018,5100), e.g. HFS (head first supine). May be empty.

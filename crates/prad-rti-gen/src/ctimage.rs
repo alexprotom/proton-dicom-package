@@ -51,6 +51,7 @@ pub fn write_ct_series(
         slices,
         &ctimage::Series {
             output: vc.output,
+            hu_to_rsp: &vc.hu_to_rsp,
             rescale_slope: vc.rescale_slope,
             rescale_type: &vc.rescale_type,
             window: &vc.window,
