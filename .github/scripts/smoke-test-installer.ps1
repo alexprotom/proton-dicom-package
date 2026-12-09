@@ -42,7 +42,9 @@ if (-not $tools) { Fail 'tools.txt lists no tools' }
 foreach ($t in $tools) {
     $exe = Join-Path $dir "$t.exe"
     if (-not (Test-Path $exe)) { Fail "$t.exe is missing" }
-    & $exe --version
+    # Piped: PowerShell waits for a GUI-subsystem program (pdp-gui in a
+    # release build) only when it reads its output, and sets $LASTEXITCODE.
+    & $exe --version | Out-Host
     if ($LASTEXITCODE -ne 0) { Fail "$t --version exited with $LASTEXITCODE" }
 }
 

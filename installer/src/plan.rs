@@ -18,6 +18,10 @@ pub const SETUP_EXE: &str = "pdp-setup.exe";
 /// overwritten). Deleted by the next installation, update or uninstall.
 pub const SETUP_EXE_OLD: &str = "pdp-setup.exe.old";
 pub const MANIFEST_FILE: &str = "install-manifest.txt";
+/// The window that runs the tools (crate `pdp-gui`). The *Proton DICOM
+/// Package* shortcut starts it - when the payload has it: a pack made
+/// before the window existed does not.
+pub const GUI_EXE: &str = "pdp-gui.exe";
 
 /// Exit codes. Anything but 0 is a failure; the specific ones are listed in
 /// the winget manifest (`ExpectedReturnCodes`), so winget can tell the user
@@ -111,6 +115,13 @@ impl Scope {
     }
 }
 
+/// File name of the shortcut to the window, [`GUI_EXE`] (Start menu,
+/// desktop): the product's own name, since the window is what a user who
+/// does not live in command prompts opens.
+pub fn gui_shortcut_name() -> String {
+    format!("{APP_NAME}.lnk")
+}
+
 /// File name of the shortcut to the Proton DICOM prompt (Start menu, desktop).
 pub fn prompt_shortcut_name() -> String {
     format!("{APP_NAME} prompt.lnk")
@@ -126,7 +137,8 @@ pub fn update_shortcut_name() -> String {
 /// edit, so only files with these names are ever deleted on its word.
 pub fn is_our_shortcut(link: &Path) -> bool {
     link.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-        n.eq_ignore_ascii_case(&prompt_shortcut_name())
+        n.eq_ignore_ascii_case(&gui_shortcut_name())
+            || n.eq_ignore_ascii_case(&prompt_shortcut_name())
             || n.eq_ignore_ascii_case(&update_shortcut_name())
     })
 }
@@ -180,9 +192,10 @@ pub fn quote_arg(arg: &str) -> String {
 pub struct Options {
     pub scope: Scope,
     pub dir: PathBuf,
-    /// Start menu: the Proton DICOM prompt and *Update*.
+    /// Start menu: the window (when the payload has [`GUI_EXE`]), the Proton
+    /// DICOM prompt and *Update*.
     pub start_menu_shortcut: bool,
-    /// Desktop: the Proton DICOM prompt.
+    /// Desktop: the window (likewise) and the Proton DICOM prompt.
     pub desktop_shortcut: bool,
     /// Put the program folder on `PATH`, so every tool runs from any prompt.
     pub add_to_path: bool,
@@ -375,6 +388,25 @@ mod tests {
             r"C:\Users\a\Documents\thesis.docx"
         )));
         assert!(!is_our_shortcut(Path::new(r"C:\Users\a\Desktop\Other.lnk")));
+    }
+
+    /// The uninstaller and an update delete a recorded shortcut only when
+    /// it has one of the setup's names: the window's must be one of them, or
+    /// it would be left behind - and nothing that merely resembles it is.
+    #[test]
+    fn the_shortcut_to_the_window_is_ours() {
+        assert!(is_our_shortcut(Path::new(
+            r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Proton DICOM Package.lnk"
+        )));
+        assert!(is_our_shortcut(Path::new(
+            r"C:\Users\Public\Desktop\PROTON DICOM PACKAGE.LNK"
+        )));
+        assert!(!is_our_shortcut(Path::new(
+            r"C:\Users\a\Desktop\Proton DICOM Package (2).lnk"
+        )));
+        assert!(!is_our_shortcut(Path::new(
+            r"C:\Users\a\Desktop\Proton DICOM Package.exe"
+        )));
     }
 
     #[test]
