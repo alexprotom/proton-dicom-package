@@ -13,7 +13,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.5.7"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
@@ -38,6 +38,14 @@ wgpu = { version = "30", default-features = false, features = ["std", "parking_l
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
 uuid = { version = "1", features = ["v4"] }
+# The window of pdp-gui: egui, the version Rust DICOM Station is drawn with,
+# on the same wgpu as pct-recon (`wgpu_no_default_features`: the backends
+# are those of the wgpu line above, so building the GUI next to pct-recon
+# does not change pct-recon). rfd: the system's file dialogs.
+eframe = { version = "0.36", default-features = false, features = ["accesskit", "default_fonts", "links", "wgpu_no_default_features", "wayland", "x11"] }
+rfd = "0.17"
+# The Windows executable's icon resource (pdp-gui's build script).
+winresource = "0.1"
 
 [profile.release]
 lto = "thin"

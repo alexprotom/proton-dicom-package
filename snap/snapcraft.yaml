@@ -30,6 +30,10 @@ description: |
     iterative least-squares solver (DV_Sequence). The projections run on the
     graphics card (Vulkan) or on all processors. Writes the relative
     stopping power as DICOM CT series, one per step of every iteration.
+  * pdp-gui - a window for the tools: a tab per tool with its input files,
+    its options and every key of its configuration, and a Run button that
+    starts the tool and shows what it prints. In the applications menu as
+    Proton DICOM Package.
 
   The commands are proton-dicom-package.<tool>, for example
   `proton-dicom-package.prad-rti-gen --help`. A short name is one alias away:
@@ -59,6 +63,16 @@ parts:
       - crates/prad-rti-gen
       - crates/radiograph-mlp
       - crates/pct-recon
+      - crates/pdp-gui
+    # The window (pdp-gui) is built against the X11, Wayland and xkbcommon
+    # client libraries; at run time the gnome extension provides them.
+    build-packages:
+      - libxkbcommon-dev
+      - libwayland-dev
+      - libx11-dev
+      - libxcursor-dev
+      - libxrandr-dev
+      - libxi-dev
     # The Vulkan loader, which pct-recon opens to reach the graphics card;
     # the driver comes from the host through the opengl interface. Without
     # one, pct-recon runs on the processors.
@@ -87,3 +101,13 @@ apps:
       - removable-media
       # The graphics card: its device nodes and the driver's Vulkan library.
       - opengl
+  # The window. The gnome extension gives it the desktop: display (X11 and
+  # Wayland), fonts, file dialogs through the portal, the graphics card. Its
+  # desktop entry is snap/gui/pdp-gui.desktop. The tools it starts are the
+  # ones beside it in this snap, and run with its permissions.
+  pdp-gui:
+    command: bin/pdp-gui
+    extensions: [gnome]
+    plugs:
+      - home
+      - removable-media

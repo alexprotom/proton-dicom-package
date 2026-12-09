@@ -1,10 +1,12 @@
 # Proton DICOM Package
 
 Open-source command-line tools for proton radiography and CT data in DICOM,
-written in Rust. For research and QA - **not a medical device**.
+written in Rust, and a window to set them up and run them. For research and
+QA - **not a medical device**.
 
 | tool | does |
 |---|---|
+| [`pdp-gui`](docs/pdp-gui.md) | a window for the tools below: a tab per tool with its input files, its options and every key of its configuration (with the template's explanations as tooltips), and a Run button that starts the tool and shows what it prints |
 | [`prad-rti-gen`](docs/prad-rti-gen.md) | converts proton radiography WEPL maps (ROOT `TTree::Scan` text output) into DICOM RT Image files, and reconstructed proton CT volumes (ROOT ntuples with the RSP) into DICOM CT Image series with a chosen slice thickness |
 | [`pct-recon`](docs/pct-recon.md) | reconstructs a proton CT volume from the same lists of particles in one run of the three steps of the ROOT macros - `Filter` (cuts per projection), `Save_MLP_steps` (most likely paths), then the solver: OS-SART with RSP >= 0 and total-variation steps (default), or the macros' `DV_Sequence` - with the projections on the graphics card (Direct3D 12 / Vulkan / Metal) or on all processors, and writes the relative stopping power as DICOM CT series, one per iteration; configured in Markdown |
 | [`radiograph-mlp`](docs/radiograph-mlp.md) | reconstructs proton radiographs from the list of measured particles (ROOT ntuple of WEPLator) - every particle placed where its most likely path crosses the image plane, as the ROOT macros `Radiograph_MLP.C` and `RotatingMovie.C` do: one radiograph per file, or one per angle of a turning object with an estimate of the rotation axis - and writes them as DICOM RT Images and, on request, PNG pictures; multithreaded, configured in Markdown |
@@ -17,9 +19,10 @@ version, one installer and one snap.
 **Windows** - download `proton-dicom-package-X.Y.Z-windows-x86_64.exe` from
 the [latest release](https://github.com/alexprotom/proton-dicom-package/releases/latest)
 and run it. It installs per user (no administrator rights) or for all users,
-puts the tools on `PATH`, and adds a *Proton DICOM Package prompt* to the
-Start menu and **Open Proton DICOM prompt here** to the context menu of
-folders. *Start ▶ Update Proton DICOM Package* fetches newer releases.
+puts the tools on `PATH`, and adds *Proton DICOM Package* (the window,
+`pdp-gui`) and a *Proton DICOM Package prompt* to the Start menu and
+**Open Proton DICOM prompt here** to the context menu of folders.
+*Start ▶ Update Proton DICOM Package* fetches newer releases.
 Details and silent-install options: [installer/README.md](installer/README.md).
 Once published to winget:
 
@@ -37,14 +40,19 @@ proton-dicom-package.prad-rti-gen --help
 or unpack `proton-dicom-package-X.Y.Z-linux-x86_64.tar.gz` from the release
 and put its `bin/` on `PATH`.
 
-**From source** (Rust 1.87 or newer):
+**From source** (Rust 1.95 or newer; 1.87 for the command-line tools alone):
 
 ```text
 cargo build --release          # every tool -> target/release/
 cargo install --path crates/prad-rti-gen
 cargo install --path crates/radiograph-mlp
 cargo install --path crates/pct-recon
+cargo install --path crates/pdp-gui
 ```
+
+On Linux the window needs the X11 / Wayland client libraries to build:
+`sudo apt install libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev
+libxrandr-dev libxi-dev`.
 
 ## Quick start
 
@@ -56,6 +64,7 @@ prad-rti-gen RSP_7.root -o dicom --slice-thickness 3   # proton CT volume -> CT 
 radiograph-mlp WEPLator.root --geometry Geometry.md --png -o dicom    # particles -> radiograph (RT Image + picture)
 radiograph-mlp scan.root --angle-step 10 --deg-per-time 10 -o dicom    # a turning object -> one radiograph per 10 degrees
 pct-recon scan.root -o dicom               # the same scan -> proton CT, one CT series per iteration (GPU)
+pdp-gui                                    # the same, in a window: a tab per tool and a Run button
 ```
 
 ## Repository
@@ -65,6 +74,7 @@ crates/                one crate per tool (a Cargo workspace; shared version in 
   prad-rti-gen/
   radiograph-mlp/
   pct-recon/
+  pdp-gui/             the window: a tab per tool, Run starts the tool
   pdp-core/            library the tools share: ROOT reader, DICOM RT Image and CT writers, the
                        physics and cuts of a scan, common configuration
 config/                configurations of the test data in data-test/ (radiograph-mlp, pct-recon, Geometry.md)

@@ -375,7 +375,11 @@ fn section_table<'a>(
 }
 
 /// `|---|:---:|`: the row under the header of a table.
-fn is_separator(line: &str) -> bool {
+///
+/// This and [`cells`] and [`code`] are public for pdp-gui, which shows the
+/// tables of a template with the explanations that [`parse_markdown`]
+/// leaves out, and must split them exactly as it does.
+pub fn is_separator(line: &str) -> bool {
     let line = line.trim();
     line.starts_with('|')
         && line.contains('-')
@@ -385,7 +389,7 @@ fn is_separator(line: &str) -> bool {
 }
 
 /// The cells of a table row, `\|` read as `|`.
-fn cells(row: &str) -> Vec<String> {
+pub fn cells(row: &str) -> Vec<String> {
     let row = row.trim();
     let row = row.strip_prefix('|').unwrap_or(row);
     let mut cells = Vec::new();
@@ -409,7 +413,7 @@ fn cells(row: &str) -> Vec<String> {
 }
 
 /// A cell without its spaces and, if it is written as code, its backticks.
-fn code(cell: &str) -> &str {
+pub fn code(cell: &str) -> &str {
     let cell = cell.trim();
     match cell.strip_prefix('`').and_then(|c| c.strip_suffix('`')) {
         Some(inner) => inner.trim(),

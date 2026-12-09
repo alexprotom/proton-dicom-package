@@ -17,7 +17,7 @@ image.
 
 | path | what | notes |
 |---|---|---|
-| `crates/*` | the tools (`prad-rti-gen`, `radiograph-mlp`, `pct-recon`) and the library they share (`pdp-core`) | root workspace, edition 2024, Rust 1.85+ (pct-recon 1.87+, for wgpu), shared version in the root `Cargo.toml` |
+| `crates/*` | the tools (`prad-rti-gen`, `radiograph-mlp`, `pct-recon`), the window that runs them (`pdp-gui`) and the library they share (`pdp-core`) | root workspace, edition 2024, Rust 1.85+ (pct-recon 1.87+, for wgpu; pdp-gui 1.95+, for eframe 0.36), shared version in the root `Cargo.toml` |
 | `installer/` | `pdp-setup` (Windows installer) and `pdp-pack` | **its own workspace**, edition 2021, builds for Windows only |
 | `snap/snapcraft.yaml` | snap recipe | every tool is listed here by hand (CI checks it) |
 | `docs/` | user documentation | shipped inside the installer and the tarball |
@@ -248,6 +248,28 @@ installation. CI runs it on a throw-away runner.
 * Nothing of a track's voxels is stored: every projection walks the tracks
   again. A block lives on the GPU as its 16-bit points (~140 bytes per
   track); `[mlp] blocks` keeps a block within the card's memory.
+
+### pdp-gui
+
+* A window (eframe/egui 0.36, the version and look of Rust DICOM Station)
+  that runs the tools; it does nothing a tool does not do on the command
+  line. Run writes the tab's settings to `<state dir>/<tool>.md|toml`
+  (`state.rs`) and starts the tool with `--config` it; the tool checks the
+  values. The window validates no value itself - only what it cannot write
+  (a list that is not TOML, a relative path).
+* The settings of a tab are the tool's own template (`include_str!` in
+  `tools.rs`), values read by `pdp_core::config::parse`; `settings.rs` only
+  scans the template for order and explanations, and refuses a template
+  where the two disagree (`every_template_reads_as_the_tool_reads_it`). A
+  new configuration key needs nothing here; a new key that is an enum in
+  the tool goes into `tools::CHOICES`, a new command-line option that is not
+  a key into the tool's `options`, a new tool into `tools::TOOLS`.
+* Every value written for a run must read back unchanged with the tool's
+  reader (`the_settings_written_for_a_run_read_back_unchanged`); a number is
+  shown as it is stored, never rounded by the widget.
+* `--version` / `--help` answer without opening a window: the release, the
+  snap and the installer smoke test call every executable with `--version`
+  on machines without a screen.
 
 ### Installer
 

@@ -239,6 +239,14 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
+      # pdp-gui's window needs the X11, Wayland and xkbcommon headers.
+      - name: Install Linux GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev \
+            libxcursor-dev libxrandr-dev libxi-dev
+
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
 

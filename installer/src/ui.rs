@@ -579,9 +579,9 @@ impl SetupApp {
             match &same {
                 None => {
                     ui.label(
-                        "This installs the command-line tools, puts them on PATH and adds a \
-                         Proton DICOM prompt to the Start menu and to the context menu of \
-                         folders.",
+                        "This installs the command-line tools and a window that runs them, \
+                         puts the tools on PATH, adds the window and a Proton DICOM prompt \
+                         to the Start menu and the prompt to the context menu of folders.",
                     );
                 }
                 Some(prev) => {
@@ -910,11 +910,11 @@ impl SetupApp {
             );
             ui.checkbox(
                 &mut self.opts.start_menu_shortcut,
-                "Start menu: Proton DICOM prompt and Update",
+                "Start menu: the window, the Proton DICOM prompt and Update",
             );
             ui.checkbox(
                 &mut self.opts.desktop_shortcut,
-                "Desktop shortcut to the Proton DICOM prompt",
+                "Desktop shortcuts to the window and the Proton DICOM prompt",
             );
             ui.checkbox(
                 &mut self.opts.folder_menu,

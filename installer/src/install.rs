@@ -1,6 +1,7 @@
 //! The install itself: copy the payload, leave the setup program behind (it
-//! uninstalls and updates), create the prompt shortcuts, and write the
-//! registry entries - Apps & features, the folder context menu and `PATH`.
+//! uninstalls and updates), create the shortcuts - the window, the prompt,
+//! *Update* - and write the registry entries - Apps & features, the folder
+//! context menu and `PATH`.
 //!
 //! The tools need nothing from outside the payload: they link the C runtime
 //! statically (`.cargo/config.toml`), so there is no Visual C++ runtime to
@@ -324,46 +325,48 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
     shortcut::init_com();
     let cmd = cmd_exe();
     let prompt_args = shell_args(&opts.shell_path(), None);
-    let icon = opts.setup_path();
-    let prompt_description = "Command prompt with the Proton DICOM Package tools on PATH";
-    if opts.start_menu_shortcut {
-        let programs = opts.scope.start_menu_programs()?;
-        let link = programs.join(prompt_shortcut_name());
-        shortcut::create(&Shortcut {
-            link: &link,
-            target: &cmd,
-            args: &prompt_args,
-            working_dir: &opts.dir,
-            description: prompt_description,
-            icon: Some(&icon),
-        })?;
-        log(format!("Start menu: {}", link.display()));
-        manifest.shortcuts.push(link);
-        save_manifest(&manifest, &carried)?;
-        let link = programs.join(update_shortcut_name());
-        shortcut::create(&Shortcut {
-            link: &link,
-            target: &opts.setup_path(),
-            args: "--update",
-            working_dir: &opts.dir,
-            description: "Download and install the newest release",
-            icon: None,
-        })?;
-        log(format!("Start menu: {}", link.display()));
-        manifest.shortcuts.push(link);
-        save_manifest(&manifest, &carried)?;
-    }
-    if opts.desktop_shortcut {
-        let link = opts.scope.desktop_dir()?.join(prompt_shortcut_name());
-        shortcut::create(&Shortcut {
-            link: &link,
-            target: &cmd,
-            args: &prompt_args,
-            working_dir: &opts.dir,
-            description: prompt_description,
-            icon: Some(&icon),
-        })?;
-        log(format!("Desktop: {}", link.display()));
+    let setup = opts.setup_path();
+    let window = opts.dir.join(GUI_EXE);
+    for (place, launch) in wanted_shortcuts(opts, has_window(&tools)) {
+        let (folder, label) = match place {
+            Place::StartMenu => (opts.scope.start_menu_programs()?, "Start menu"),
+            Place::Desktop => (opts.scope.desktop_dir()?, "Desktop"),
+        };
+        let link = folder.join(launch.file_name());
+        // Every shortcut names the program folder as its working folder.
+        // The window does not depend on it: it accepts absolute paths only
+        // and hands each tool its `--config`, which a tool would otherwise
+        // look for in the working folder.
+        let s = match launch {
+            // The window's own icon is the package's (its build script
+            // embeds it), so the target's icon is the one to show.
+            Launch::Window => Shortcut {
+                link: &link,
+                target: &window,
+                args: "",
+                working_dir: &opts.dir,
+                description: "A window to set up and run the Proton DICOM Package tools",
+                icon: None,
+            },
+            Launch::Prompt => Shortcut {
+                link: &link,
+                target: &cmd,
+                args: &prompt_args,
+                working_dir: &opts.dir,
+                description: "Command prompt with the Proton DICOM Package tools on PATH",
+                icon: Some(&setup),
+            },
+            Launch::Update => Shortcut {
+                link: &link,
+                target: &setup,
+                args: "--update",
+                working_dir: &opts.dir,
+                description: "Download and install the newest release",
+                icon: None,
+            },
+        };
+        shortcut::create(&s)?;
+        log(format!("{label}: {}", link.display()));
         manifest.shortcuts.push(link);
         save_manifest(&manifest, &carried)?;
     }
@@ -593,6 +596,62 @@ fn write_folder_menu(opts: &Options, hive: registry::Hive) -> Result<()> {
     Ok(())
 }
 
+/// Where a shortcut goes: the scope's own Start menu or desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    StartMenu,
+    Desktop,
+}
+
+/// What a shortcut starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Launch {
+    /// [`GUI_EXE`], the window that runs the tools.
+    Window,
+    /// The Proton DICOM prompt: `cmd.exe` running [`SHELL_CMD`].
+    Prompt,
+    /// [`SETUP_EXE`] `--update`.
+    Update,
+}
+
+impl Launch {
+    /// The `.lnk` file name, one that [`is_our_shortcut`] accepts.
+    fn file_name(self) -> String {
+        match self {
+            Launch::Window => gui_shortcut_name(),
+            Launch::Prompt => prompt_shortcut_name(),
+            Launch::Update => update_shortcut_name(),
+        }
+    }
+}
+
+/// The shortcuts `opts` asks for, in the order they are made. The window
+/// gets them only when the payload has it (`has_window`): a pack made before
+/// `pdp-gui` existed would otherwise leave shortcuts to nothing.
+fn wanted_shortcuts(opts: &Options, has_window: bool) -> Vec<(Place, Launch)> {
+    let mut out = Vec::new();
+    if opts.start_menu_shortcut {
+        if has_window {
+            out.push((Place::StartMenu, Launch::Window));
+        }
+        out.push((Place::StartMenu, Launch::Prompt));
+        out.push((Place::StartMenu, Launch::Update));
+    }
+    if opts.desktop_shortcut {
+        if has_window {
+            out.push((Place::Desktop, Launch::Window));
+        }
+        out.push((Place::Desktop, Launch::Prompt));
+    }
+    out
+}
+
+/// True when [`GUI_EXE`] is among `executables`, the payload's top-level
+/// programs ([`payload_executables`]).
+fn has_window(executables: &[String]) -> bool {
+    executables.iter().any(|n| n.eq_ignore_ascii_case(GUI_EXE))
+}
+
 /// The executables at the top of the payload - the tools, which must not be
 /// running while they are replaced.
 pub fn payload_executables(payload: &Payload) -> Vec<String> {
@@ -697,6 +756,79 @@ fn is_running(exe: &Path) -> bool {
         return false;
     }
     std::fs::OpenOptions::new().write(true).open(exe).is_err()
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    fn strings(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn opts(start_menu: bool, desktop: bool) -> Options {
+        Options {
+            start_menu_shortcut: start_menu,
+            desktop_shortcut: desktop,
+            ..Options::default()
+        }
+    }
+
+    #[test]
+    fn the_window_gets_a_start_menu_shortcut_and_a_desktop_one_when_asked() {
+        assert!(has_window(&strings(&["prad-rti-gen.exe", "PDP-GUI.exe"])));
+        assert_eq!(
+            wanted_shortcuts(&opts(true, false), true),
+            vec![
+                (Place::StartMenu, Launch::Window),
+                (Place::StartMenu, Launch::Prompt),
+                (Place::StartMenu, Launch::Update),
+            ],
+            "the defaults: Start menu only"
+        );
+        assert_eq!(
+            wanted_shortcuts(&opts(false, true), true),
+            vec![
+                (Place::Desktop, Launch::Window),
+                (Place::Desktop, Launch::Prompt)
+            ]
+        );
+        assert!(wanted_shortcuts(&opts(false, false), true).is_empty());
+    }
+
+    /// A pack made before the window existed: a shortcut to a missing
+    /// `pdp-gui.exe` would only show an error.
+    #[test]
+    fn no_shortcut_to_the_window_is_made_when_the_payload_has_no_pdp_gui() {
+        let tools = strings(&["prad-rti-gen.exe", "radiograph-mlp.exe", "pdp-setup.exe"]);
+        assert!(!has_window(&tools));
+        assert!(
+            !has_window(&strings(&["bin/pdp-gui.exe"])),
+            "only a program at the top of the payload is installed next to the tools"
+        );
+        let wanted = wanted_shortcuts(&opts(true, true), has_window(&tools));
+        assert!(wanted.iter().all(|(_, l)| *l != Launch::Window));
+        assert_eq!(
+            wanted,
+            vec![
+                (Place::StartMenu, Launch::Prompt),
+                (Place::StartMenu, Launch::Update),
+                (Place::Desktop, Launch::Prompt),
+            ],
+            "the other shortcuts as before"
+        );
+    }
+
+    /// The uninstaller, and an update that no longer wants a shortcut, only
+    /// delete what [`is_our_shortcut`] recognises.
+    #[test]
+    fn every_shortcut_the_installation_makes_is_one_it_can_remove_again() {
+        let folder = PathBuf::from(r"C:\Users\a\Desktop");
+        for (_, launch) in wanted_shortcuts(&opts(true, true), true) {
+            let link = folder.join(launch.file_name());
+            assert!(is_our_shortcut(&link), "{}", link.display());
+        }
+    }
 }
 
 #[cfg(test)]

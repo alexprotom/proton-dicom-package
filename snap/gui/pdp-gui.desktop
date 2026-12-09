@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Proton DICOM Package
+Comment=Set up and run the proton radiography and proton CT tools
+Exec=pdp-gui
+Icon=${SNAP}/meta/gui/icon.png
+Terminal=false
+Categories=Science;MedicalSoftware;

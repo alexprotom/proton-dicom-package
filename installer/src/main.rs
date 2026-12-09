@@ -52,7 +52,7 @@ INSTALL OPTIONS:
     --no-path             do not add the program folder to PATH
     --add-to-path         add the program folder to PATH (default)
     --no-start-menu       skip the Start-menu shortcuts
-    --desktop-shortcut    add a desktop shortcut to the Proton DICOM prompt
+    --desktop-shortcut    add desktop shortcuts to the window and the prompt
     --no-desktop-shortcut no desktop shortcut (default)
     --no-folder-menu      skip \"Open Proton DICOM prompt here\" on folders
     --no-launch           do not offer to open the prompt afterwards

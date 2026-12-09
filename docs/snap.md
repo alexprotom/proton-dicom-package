@@ -15,6 +15,9 @@ Each tool is a command named `proton-dicom-package.<tool>`:
 proton-dicom-package.prad-rti-gen --help
 ```
 
+The window, `proton-dicom-package.pdp-gui`, is also in the applications menu
+as *Proton DICOM Package*.
+
 A short name is one alias away (per machine, once):
 
 ```text
@@ -33,6 +36,7 @@ A snap runs confined: it sees what its interfaces grant and nothing else.
 | `home` | automatically | your home folder, **except hidden files and folders** at its top level |
 | `removable-media` | **by hand, once** | `/media`, `/run/media` and `/mnt`: USB drives, mounted shares |
 | `opengl` (pct-recon) | automatically | the graphics card and its driver: pct-recon runs its projections there through Vulkan (the snap brings the Vulkan loader, `libvulkan1`), and on the processors when the driver offers no Vulkan |
+| `desktop`, `wayland`, `x11`, `opengl`, … (pdp-gui) | automatically | the screen, fonts and the file dialogs (through the desktop portal): what the `gnome` extension gives a window. A tool started from the window runs with the window's interfaces |
 
 ```text
 sudo snap connect proton-dicom-package:removable-media
@@ -58,6 +62,9 @@ the snap can read too.
 * **One app per tool.** A new tool is added to `rust-path` and as an app;
   CI checks that none is forgotten
   ([check-tool-lists.sh](../.github/scripts/check-tool-lists.sh)).
+* **The window** (`pdp-gui`) uses the `gnome` extension, as Rust DICOM
+  Station does, and its desktop entry is `snap/gui/pdp-gui.desktop`. The
+  part has the X11 / Wayland / xkbcommon headers as `build-packages`.
 * **Only `amd64`.** Nothing is x86-specific; an `arm64:` entry under
   `platforms` and an `ubuntu-24.04-arm` runner are all an ARM build needs.
 
