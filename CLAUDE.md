@@ -127,9 +127,13 @@ installation. CI runs it on a throw-away runner.
   files, not LFS: CI needs them.
 * A volume is all or nothing: every voxel of the grid exactly once, finite,
   inside the grid - otherwise the file fails. No `missing_value` here.
-* Volume pixels are signed 16-bit, `pixel = RSP / rescale_slope`, the same
-  for both output scales; only the Rescale tags differ. One slope for the
-  whole series.
+* Volume pixels are signed 16-bit, one slope for the whole series:
+  `rsp` stores `RSP / rescale_slope`; `hu` (the default - CT viewers read
+  every CT as Hounsfield units) stores whole HU, the RSP read backwards
+  through `[volume] hu_to_rsp` (`ctimage::HuCurve`), so that a planning
+  system with that curve gets the RSP back. The default curve is the
+  TOPAS Schneider conversion of the simulation workflow of the test data
+  (docs/pct-recon.md, "Hounsfield units"); it is not 1000 x RSP.
 * A slice is the overlap-weighted mean of the voxel layers in its
   thickness (`pdp_core::ctimage::slabs`); the native thickness must stay an
   exact copy.

@@ -299,9 +299,14 @@ How it is cut into slices and stored is the same as for a volume that
 * `patient_axes` says where the x, y and z axes of the grid point in the
   patient (default `["L", "S", "P"]`, as the macros' reconstructions look);
   the images are laid out as each plane is conventionally shown;
-* signed 16-bit pixels, `RSP = pixel x rescale_slope` (`output = "rsp"`), or
-  `1000 x RSP` (water 1000, air 0) with the Rescale tags of Hounsfield units
-  (`output = "hu"`); the slope is raised when the volume would not fit.
+* signed 16-bit pixels: Hounsfield units (`output = "hu"`, the default;
+  Rescale Type HU, 1 HU per pixel value) - the RSP read backwards through
+  the calibration curve `[volume] hu_to_rsp`, see
+  [Hounsfield units](#hounsfield-units) - or the RSP itself
+  (`output = "rsp"`; Rescale Type RSP, `RSP = pixel x rescale_slope`) for
+  software that reads the Rescale Type. A CT viewer takes every CT for
+  Hounsfield units and would show the RSP as 0 to 2. The slope is raised
+  when the volume would not fit.
 
 A run that would replace series of an earlier run stops before it starts,
 unless `--force`; then the old slice files of each series go when the new
@@ -309,6 +314,54 @@ one is written.
 
 The report ends with the list of series written: iteration, step, folder,
 series number and the range of the RSP.
+
+## Hounsfield units
+
+A proton CT measures the RSP. Hounsfield units belong to x-rays (the
+attenuation relative to water), and no formula turns one into the other.
+What connects them is the calibration curve of a planning system, HU ->
+RSP (a stoichiometric calibration, Schneider et al. 1996). `output = "hu"`
+stores the HU that `[volume] hu_to_rsp` turns into the reconstructed RSP:
+the curve read backwards. A planning system with the same curve then works
+with the RSP of the proton CT, to within half an HU (0.0005 RSP).
+
+To fit the series to a planning system, put its curve into `hu_to_rsp` as
+points `[HU, RSP]`:
+
+* both columns rise from point to point, so that every RSP has one HU:
+  leave out the flat parts of a curve, such as a cap for metal;
+* between the points the curve is a straight line; beyond the first and the
+  last point it goes on along the first and the last segment. With the
+  default curve RSP 0 is -1010 HU, and a negative RSP (noise of the DV
+  sequence) lies below that: nothing is clipped at -1024;
+* the pixels are whole HU (Rescale Slope 1, Intercept 0); the slope is
+  raised to 10 if the volume would not fit 16 bits. The default window is
+  -1000 to 1000 HU.
+
+The default is the curve of the simulation workflow of the test data:
+`ts_HUtoMaterialSchneider.topas`, which its `ts_main.topas` includes - the
+TOPAS Schneider conversion, a density for every HU (by sections, times a correction per
+HU that matches Geant4's stopping power to the XiO planning system) and a
+composition by HU sections. The RSP of every HU from -1000 to 2995 is that
+density times the Bethe mass stopping power of the composition (Bragg
+additivity, Geant4's I-values of the elements) at 200 MeV, over that of
+G4_WATER (I = 78 eV). Five points follow it to within 0.0022 RSP (2 HU)
+over the whole range:
+
+| HU | RSP | |
+|---|---|---|
+| -1000 | 0.0101 | air |
+| -120 | 0.8836 | adipose tissue |
+| 40 | 1.0444 | soft tissue |
+| 2000 | 2.0369 | dense bone |
+| 2995 | 2.5713 | end of the table |
+
+At 100 MeV the RSP differs by 0.3 % at most. With this curve water is
+-4 HU, lung (RSP 0.15 - 0.3) -860 to -710 HU and bone (RSP 1.5 - 1.8)
+940 to 1530 HU. For a patient simulated with this conversion, these are
+the HU of the CT it was made from, up to the blur and the noise of the
+reconstruction. Which conversion a given scan was simulated with is not
+recorded in its ntuple: check the TOPAS settings of the run.
 
 ## Configuration
 
@@ -333,7 +386,7 @@ next to `config/radiograph-mlp.md`, both naming the same
 | `[mlp]` | step of the paths, number of blocks |
 | `[reconstruction]` | voxel grid, solver (`algorithm`), iterations, DV steps and weighting, OS-SART subsets and relaxation, RSP >= 0, total-variation steps, solved region, report slices, device, threads |
 | `[output]` | DV sequence: one series per step, or per iteration |
-| `[volume]` | the CT series: slicing, orientation, RSP or HU, rescale, window, patient position, series number and description (as prad-rti-gen's `[volume]`) |
+| `[volume]` | the CT series: slicing, orientation, HU (with the HU-to-RSP curve) or RSP, rescale, window, patient position, series number and description (as prad-rti-gen's `[volume]`) |
 | `[patient]`, `[study]` | DICOM patient and study |
 
 The arguments of the macros and where they are here:
@@ -428,7 +481,8 @@ with an insert of RSP 1.6) comes out at 0.99 - 1.01 and 1.60 - 1.62.
   sequence) in a DICOM viewer: is the patient the right way up and round?
   Heart on the left, spine at the back - if not, `[volume] patient_axes`.
 * Water should come out at RSP 1.0, air near 0, lung around 0.15 - 0.3,
-  bone 1.5 - 1.8.
+  bone 1.5 - 1.8 - in HU with the default curve about 0, -1010, -860 to
+  -710 and 940 to 1530.
 * Is all of the patient inside the grid, with air all round? A bright rim
   at the edge of the solved cylinder means it is not: widen the grid (and
   the field, up to what the trackers saw).

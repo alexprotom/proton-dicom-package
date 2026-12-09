@@ -234,6 +234,7 @@ impl Volumes {
                 &slices,
                 &ctimage::Series {
                     output: v.output,
+                    hu_to_rsp: &v.hu_to_rsp,
                     rescale_slope: v.rescale_slope,
                     rescale_type: &v.rescale_type,
                     window: &v.window,

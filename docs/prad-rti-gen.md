@@ -163,21 +163,28 @@ nothing in the data can tell.
 
 ### What is written
 
-* Pixels: 16-bit **signed**, MONOCHROME2, Explicit VR Little Endian,
-  `pixel = RSP / rescale_slope` - 0.001 by default, so RSP in steps of
-  0.001 up to ±32.767. Signed, because a reconstruction has negative values
-  and clipping them would change the image. If a volume does not fit, the
-  slope is raised to the next power of ten, with a warning.
-* `volume.output` chooses what the Rescale tags say about those pixels:
+* Pixels: 16-bit **signed**, MONOCHROME2, Explicit VR Little Endian.
+  Signed, because a reconstruction has negative values and clipping them
+  would change the image. `volume.output` chooses what they are:
 
-  | `output` | value | Rescale Slope | Rescale Intercept | Rescale Type |
+  | `output` | pixel | Rescale Slope | Rescale Intercept | Rescale Type |
   |---|---|---|---|---|
-  | `"rsp"` (default) | the RSP, water = 1 | 0.001 | 0 | `RSP` |
-  | `"hu"` | 1000 × RSP, water = 1000, vacuum = 0 | 1 | 0 | `HU` |
+  | `"hu"` (default) | Hounsfield units: the HU that `volume.hu_to_rsp` turns into the RSP | 1 | 0 | `HU` |
+  | `"rsp"` | `RSP / rescale_slope`: RSP in steps of 0.001 up to ±32.767 | 0.001 | 0 | `RSP` |
 
-  `"hu"` is for software that takes every CT for Hounsfield units. These
-  are not Hounsfield units: convert back with `RSP = HU / 1000`, not
-  with the calibration curve of an x-ray CT.
+  If a volume does not fit, the slope is raised to the next power of ten,
+  with a warning. `"hu"` is the default because a CT viewer takes every
+  CT for Hounsfield units and would show the RSP as 0 to 2; `"rsp"` is for
+  software that reads the Rescale Type.
+* `volume.hu_to_rsp` is the HU-to-RSP calibration curve of a planning
+  system, points `[HU, RSP]` that rise in both columns; the RSP is read
+  backwards through it (linear between the points, along the first and
+  the last segment beyond them), so that a planning system with the same
+  curve gets the RSP back. Put your planning system's curve there. The
+  default is the TOPAS Schneider conversion of the simulation workflow of
+  the test data: water -4 HU, air -1010 HU, lung RSP 0.3 at -710 HU, bone RSP 1.53
+  at 1000 HU - how it was made is in
+  [pct-recon.md, Hounsfield units](pct-recon.md#hounsfield-units).
 * Image Plane module: Pixel Spacing (the voxel size), Slice Thickness, Image
   Orientation and Image Position (Patient), Slice Location.
 * Image Type `DERIVED\SECONDARY\AXIAL`; the tube voltage and the acquisition
@@ -224,10 +231,11 @@ Volumes:
 | `volume.slice_axis` | `"y"` | grid axis along which the slices are cut (`x`, `y` or `z`) |
 | `volume.patient_axes` | `["L", "S", "P"]` | where +X, +Y, +Z of the grid point in the patient; one of `L`/`R`, one of `A`/`P`, one of `S`/`I` |
 | `volume.slice_thickness_mm` | `0.0` | slice thickness; `0` = the voxel size |
-| `volume.output` | `"rsp"` | stored value: `rsp`, or `hu` for 1000 × RSP |
-| `volume.rescale_slope` | `0.001` | RSP per stored pixel value; raised (next power of ten, with a warning) if the volume would not fit 16 signed bits |
+| `volume.output` | `"hu"` | stored value: `hu` for Hounsfield units through `hu_to_rsp`, or `rsp` for the RSP itself |
+| `volume.hu_to_rsp` | `[[-1000.0, 0.0101], [-120.0, 0.8836], [40.0, 1.0444], [2000.0, 2.0369], [2995.0, 2.5713]]` | HU-to-RSP calibration curve for `hu`: points `[HU, RSP]`, both rising |
+| `volume.rescale_slope` | `0.001` | RSP per stored pixel value for `rsp` (`hu` stores 1 HU per value); raised (next power of ten, with a warning) if the volume would not fit 16 signed bits |
 | `volume.rescale_type` | `""` → `RSP` / `HU` | Rescale Type (0028,1054) |
-| `volume.window` | `[]` → RSP 0…2 | Window Center / Width, in the stored unit |
+| `volume.window` | `[]` → RSP 0…2, HU −1000…1000 | Window Center / Width, in the stored unit |
 | `volume.patient_position` | `"HFS"` | Patient Position (0018,5100); may be empty |
 | `volume.series_number` | `2` | Series Number of the first volume of a run; the next ones count up |
 | `volume.series_description` | `Proton CT (RSP)` | Series Description |

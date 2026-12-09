@@ -202,6 +202,12 @@ fn pixels_of(obj: &dicom_object::DefaultDicomObject) -> Vec<i16> {
 fn converts_a_volume_to_a_ct_series() {
     let dir = temp_dir("volume");
     copy_fixture("rsp-4x3x5.root", &dir);
+    // A curve of one straight line: HU = 1000 x RSP - 1000.
+    std::fs::write(
+        dir.join("prad-rti-gen.toml"),
+        "[volume]\nhu_to_rsp = [[-1000.0, 0.0], [1000.0, 2.0]]\n",
+    )
+    .unwrap();
 
     let out = run(&["volume.root".as_ref()], &dir);
     let text = stdout_of(&out);
@@ -257,15 +263,18 @@ fn converts_a_volume_to_a_ct_series() {
         );
         assert_eq!(floats_of(&obj, tags::SLICE_LOCATION), [y_mm]);
 
-        // RSP = pixel * 0.001.
-        assert_eq!(floats_of(&obj, tags::RESCALE_SLOPE), [0.001]);
+        // The default output: HU = pixel x 1, the RSP read backwards
+        // through the curve.
+        assert_eq!(floats_of(&obj, tags::RESCALE_SLOPE), [1.0]);
         assert_eq!(floats_of(&obj, tags::RESCALE_INTERCEPT), [0.0]);
-        assert_eq!(str_of(&obj, tags::RESCALE_TYPE), "RSP");
+        assert_eq!(str_of(&obj, tags::RESCALE_TYPE), "HU");
+        assert_eq!(floats_of(&obj, tags::WINDOW_CENTER), [0.0]);
+        assert_eq!(floats_of(&obj, tags::WINDOW_WIDTH), [2000.0]);
         let px = pixels_of(&obj);
         assert_eq!(px.len(), 20);
         for r in 0..5 {
             for c in 0..4 {
-                let expected = (100 * c + 10 * k + r) as i16 - 200;
+                let expected = (100 * c + 10 * k + r) as i16 - 200 - 1000;
                 assert_eq!(px[r * 4 + c], expected, "slice {k} row {r} column {c}");
             }
         }
@@ -281,6 +290,12 @@ fn converts_a_volume_to_a_ct_series() {
 fn the_slice_thickness_is_chosen_on_the_command_line() {
     let dir = temp_dir("thickness");
     copy_fixture("rsp-4x3x5.root", &dir);
+    // The RSP itself: the pixels are the averages of the voxels.
+    std::fs::write(
+        dir.join("prad-rti-gen.toml"),
+        "[volume]\noutput = \"rsp\"\n",
+    )
+    .unwrap();
 
     // 6 mm of volume in 3 mm slices: 2/3 of y = 0 with 1/3 of y = 1, then
     // 1/3 of y = 1 with 2/3 of y = 2.
@@ -319,7 +334,7 @@ fn a_thickness_that_does_not_divide_the_volume_leaves_the_rest_out() {
     copy_fixture("rsp-4x3x5.root", &dir);
     std::fs::write(
         dir.join("prad-rti-gen.toml"),
-        "[volume]\nslice_thickness_mm = 4.0\n",
+        "[volume]\nslice_thickness_mm = 4.0\noutput = \"rsp\"\n",
     )
     .unwrap();
 
@@ -339,22 +354,26 @@ fn a_thickness_that_does_not_divide_the_volume_leaves_the_rest_out() {
 }
 
 #[test]
-fn another_iteration_and_the_hu_like_scale_can_be_chosen() {
-    let dir = temp_dir("hu");
+fn another_iteration_and_the_rsp_scale_can_be_chosen() {
+    let dir = temp_dir("rsp");
     copy_fixture("rsp-4x3x5.root", &dir);
-    std::fs::write(dir.join("prad-rti-gen.toml"), "[volume]\noutput = \"hu\"\n").unwrap();
+    std::fs::write(
+        dir.join("prad-rti-gen.toml"),
+        "[volume]\noutput = \"rsp\"\n",
+    )
+    .unwrap();
 
     run(
         &["volume.root".as_ref(), "--iteration".as_ref(), "1".as_ref()],
         &dir,
     );
     let obj = open_file(dir.join("volume").join("volume_0002.dcm")).unwrap();
-    // 1000 x RSP = pixel x 1: the same pixels as for RSP, water 1000.
-    assert_eq!(floats_of(&obj, tags::RESCALE_SLOPE), [1.0]);
+    // RSP = pixel x 0.001, water 1.
+    assert_eq!(floats_of(&obj, tags::RESCALE_SLOPE), [0.001]);
     assert_eq!(floats_of(&obj, tags::RESCALE_INTERCEPT), [0.0]);
-    assert_eq!(str_of(&obj, tags::RESCALE_TYPE), "HU");
-    assert_eq!(floats_of(&obj, tags::WINDOW_CENTER), [1000.0]);
-    assert_eq!(floats_of(&obj, tags::WINDOW_WIDTH), [2000.0]);
+    assert_eq!(str_of(&obj, tags::RESCALE_TYPE), "RSP");
+    assert_eq!(floats_of(&obj, tags::WINDOW_CENTER), [1.0]);
+    assert_eq!(floats_of(&obj, tags::WINDOW_WIDTH), [2.0]);
     // Iteration 1, y = 1: RSP = 2.010 + 0.1 x + 0.001 z.
     let px = pixels_of(&obj);
     assert_eq!(px[..4], [2010, 2110, 2210, 2310]);

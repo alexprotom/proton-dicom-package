@@ -150,6 +150,8 @@ pub struct VolumeCfg {
     /// 0: the voxel size.
     pub slice_thickness_mm: f64,
     pub output: Scale,
+    /// HU-to-RSP calibration curve for `output = "hu"`: points [HU, RSP].
+    pub hu_to_rsp: Vec<[f64; 2]>,
     pub rescale_slope: f64,
     pub rescale_type: String,
     pub window: Vec<f64>,
@@ -331,6 +333,7 @@ impl Config {
         if !v.rescale_slope.is_finite() || v.rescale_slope <= 0.0 {
             return Err("volume.rescale_slope must be > 0".into());
         }
+        ctimage::HuCurve::new(&v.hu_to_rsp).map_err(|e| format!("volume.hu_to_rsp {e}"))?;
         finite("volume.window", &v.window)?;
         if !matches!(v.window.len(), 0 | 2) {
             return Err("volume.window must be [] or [centre, width]".into());
@@ -416,6 +419,10 @@ mod tests {
         assert_eq!(cfg.mlp.blocks, 8);
         assert!(!cfg.filter.simulation);
         assert!(cfg.output.every_step);
+        // Hounsfield units, as a CT viewer takes every CT; water near 0 HU.
+        assert_eq!(cfg.volume.output, Scale::Hu);
+        let curve = ctimage::HuCurve::new(&cfg.volume.hu_to_rsp).unwrap();
+        assert!(curve.hu(1.0).abs() < 5.0, "water {} HU", curve.hu(1.0));
         assert!(cfg.tracker.geometry_file.is_empty());
         // 12 cm in cells of 0.15 cm: 80 cells, as Filter.C counts them.
         assert_eq!(cfg.cut_cells(), (80, 80));
@@ -517,6 +524,10 @@ mod tests {
             (
                 "## [volume]\n\n| key | value |\n|---|---|\n| patient_axes | [\"L\", \"R\", \"S\"] |\n",
                 "volume.patient_axes",
+            ),
+            (
+                "## [volume]\n\n| key | value |\n|---|---|\n| hu_to_rsp | [[0.0, 1.0], [0.0, 1.1]] |\n",
+                "volume.hu_to_rsp must rise",
             ),
             (
                 "## [cuts]\n\n| key | value |\n|---|---|\n| sigma | -1.0 |\n",
