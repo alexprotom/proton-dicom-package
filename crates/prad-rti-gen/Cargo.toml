@@ -13,5 +13,5 @@ clap.workspace = true
 dicom-core.workspace = true
 dicom-dictionary-std.workspace = true
 dicom-object.workspace = true
-pdp-core.workspace = true
+rds-pct-core.workspace = true
 serde.workspace = true

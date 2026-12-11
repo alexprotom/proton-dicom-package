@@ -184,7 +184,7 @@ pub fn delete_on_reboot(path: &Path) {
 /// started from a shell, otherwise - when `allocate` - open a fresh window.
 /// Standard handles are then rebound to `CONOUT$`/`CONIN$` so `println!` and
 /// `read_line` work - but only the ones the process does not already have,
-/// so redirection (`pdp-setup --silent > log.txt`) keeps working.
+/// so redirection (`rds-pct-setup --silent > log.txt`) keeps working.
 ///
 /// `--silent` passes `allocate = false`: started by something without a
 /// console (a deployment tool, a scheduled task, another setup), it must not

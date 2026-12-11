@@ -12,7 +12,7 @@ use crate::state::{self, Session, ToolSession};
 use crate::tools::{self, Files, TOOLS, Tool};
 use eframe::egui;
 use egui::{Color32, RichText};
-use pdp_core::config::Format;
+use rds_pct_core::config::Format;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -137,7 +137,7 @@ impl App {
         }
         if tab.exe.is_none() {
             out.push(format!(
-                "{} was not found next to pdp-gui or on the PATH",
+                "{} was not found next to rds-pct-gui or on the PATH",
                 tab.tool.name
             ));
         }
@@ -226,7 +226,7 @@ impl App {
             );
         }
         if let Err(e) = session.save(&self.dir) {
-            eprintln!("pdp-gui: the session was not saved: {e}");
+            eprintln!("rds-pct-gui: the session was not saved: {e}");
         }
     }
 
@@ -243,7 +243,7 @@ impl App {
                 .and_then(|text| state::write(&path, &text));
             if let Err(e) = written {
                 eprintln!(
-                    "pdp-gui: the {} settings were not saved: {e}",
+                    "rds-pct-gui: the {} settings were not saved: {e}",
                     tab.tool.name
                 );
             }
@@ -335,7 +335,7 @@ impl App {
                 ui.hyperlink_to(
                     t.name,
                     format!(
-                        "https://github.com/alexprotom/proton-dicom-package/blob/v{version}/docs/{}.md",
+                        "https://github.com/alexprotom/rust-dicom-station-pct-package/blob/v{version}/docs/{}.md",
                         t.name
                     ),
                 )
@@ -359,7 +359,7 @@ impl App {
         ));
         ui.separator();
         ui.weak(format!(
-            "Proton DICOM Package {version} - research / QA software, not a medical device"
+            "Rust DICOM Station: pCT package {version} - research / QA software, not a medical device"
         ));
     }
 

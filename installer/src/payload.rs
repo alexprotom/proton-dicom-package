@@ -1,10 +1,11 @@
 //! The installer payload - the files that end up in the install directory.
 //!
-//! A shipped `proton-dicom-package-setup.exe` is the `pdp-setup` binary with a
-//! zip appended to it and a small fixed-size footer at the very end:
+//! A shipped `rust-dicom-station-pct-package-setup.exe` is the
+//! `rds-pct-setup` binary with a zip appended to it and a small fixed-size
+//! footer at the very end:
 //!
 //! ```text
-//! [ pdp-setup.exe ][ payload.zip ][ "PDPPAY01" | u64 offset | u64 length ]
+//! [ rds-pct-setup.exe ][ payload.zip ][ "RDSPCT01" | u64 offset | u64 length ]
 //! ```
 //!
 //! Appending rather than `include_bytes!`-ing the payload has one concrete
@@ -12,7 +13,7 @@
 //! so the uninstaller left behind in the install directory is a plain
 //! truncated copy of ourselves - a few MB instead of a few hundred.
 //!
-//! A freshly `cargo build`-ed `pdp-setup.exe` has no payload; it then falls
+//! A freshly `cargo build`-ed `rds-pct-setup.exe` has no payload; it then falls
 //! back to a `payload/` directory next to the executable, which is handy when
 //! working on the installer itself.
 
@@ -22,7 +23,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// Footer magic. Bump the trailing digits if the layout ever changes.
-pub const MAGIC: &[u8; 8] = b"PDPPAY01";
+pub const MAGIC: &[u8; 8] = b"RDSPCT01";
 /// magic + u64 offset + u64 length.
 pub const FOOTER_LEN: usize = 8 + 8 + 8;
 
@@ -57,7 +58,7 @@ impl Payload {
             None => bail!(
                 "no payload: this setup binary carries no embedded files and there is no \
                  'payload' directory next to {}.\nBuild a shippable installer with \
-                 `cargo run --release --bin pdp-pack`.",
+                 `cargo run --release --bin rds-pct-pack`.",
                 exe.display()
             ),
         }
@@ -319,7 +320,8 @@ mod tests {
 
     /// A `payload/` folder with three files, and an empty folder to copy into.
     fn fixture(name: &str) -> (Payload, PathBuf) {
-        let root = std::env::temp_dir().join(format!("pdp-payload-{}-{name}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("rds-pct-payload-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let src = root.join("payload");
         std::fs::create_dir_all(src.join("docs")).unwrap();

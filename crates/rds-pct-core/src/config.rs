@@ -376,7 +376,7 @@ fn section_table<'a>(
 
 /// `|---|:---:|`: the row under the header of a table.
 ///
-/// This and [`cells`] and [`code`] are public for pdp-gui, which shows the
+/// This and [`cells`] and [`code`] are public for rds-pct-gui, which shows the
 /// tables of a template with the explanations that [`parse_markdown`]
 /// leaves out, and must split them exactly as it does.
 pub fn is_separator(line: &str) -> bool {
@@ -451,7 +451,7 @@ mod tests {
 
     #[test]
     fn a_user_file_replaces_single_keys_inside_a_section() {
-        let dir = std::env::temp_dir().join(format!("pdp-core-cfg-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rds-pct-core-cfg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("partial.toml");
         std::fs::write(&p, "[a]\ny = 5.0\n").unwrap();
@@ -546,7 +546,7 @@ top = 7\n\n## [a] The first section\n\n| key | value | meaning |\n|---|---|---|\
 
     #[test]
     fn a_markdown_file_is_laid_over_markdown_defaults() {
-        let dir = std::env::temp_dir().join(format!("pdp-core-cfg-md-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rds-pct-core-cfg-md-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("partial.md");
         std::fs::write(

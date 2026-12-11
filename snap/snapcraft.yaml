@@ -1,7 +1,8 @@
-# Snap recipe for the Proton DICOM Package command-line tools.
+# Snap recipe for Rust DICOM Station: pCT package, the command-line tools
+# and their window.
 # What it does and why, and how a version gets to the Snap Store: docs/snap.md.
-name: proton-dicom-package
-title: Proton DICOM Package
+name: rust-dicom-station-pct-package
+title: "Rust DICOM Station: pCT package"
 base: core24
 adopt-info: tools
 summary: Command-line tools for proton radiography and CT data in DICOM
@@ -30,25 +31,29 @@ description: |
     iterative least-squares solver (DV_Sequence). The projections run on the
     graphics card (Vulkan) or on all processors. Writes the relative
     stopping power as DICOM CT series, one per step of every iteration.
-  * pdp-gui - a window for the tools: a tab per tool with its input files,
+  * rds-pct-gui - a window for the tools: a tab per tool with its input files,
     its options and every key of its configuration, and a Run button that
     starts the tool and shows what it prints. In the applications menu as
-    Proton DICOM Package.
+    Rust DICOM Station: pCT package.
 
-  The commands are proton-dicom-package.<tool>, for example
-  `proton-dicom-package.prad-rti-gen --help`. A short name is one alias away:
-  `sudo snap alias proton-dicom-package.prad-rti-gen prad-rti-gen`.
+  The commands are rust-dicom-station-pct-package.<tool>, for example
+  `rust-dicom-station-pct-package.prad-rti-gen --help`. A short name is one
+  alias away:
+  `sudo snap alias rust-dicom-station-pct-package.prad-rti-gen prad-rti-gen`.
+
+  Up to 0.6.0 this snap was proton-dicom-package; remove that one with
+  `sudo snap remove proton-dicom-package`.
 
   Files are read and written in your home folder (not hidden folders at its
   top level). For USB drives and mounted shares under /media or /mnt:
-  `sudo snap connect proton-dicom-package:removable-media`.
+  `sudo snap connect rust-dicom-station-pct-package:removable-media`.
 grade: stable
 confinement: strict
 license: MIT
-icon: assets/proton-dicom-package.png
-website: https://github.com/alexprotom/proton-dicom-package
-source-code: https://github.com/alexprotom/proton-dicom-package
-issues: https://github.com/alexprotom/proton-dicom-package/issues
+icon: assets/rust-dicom-station-pct-package.png
+website: https://github.com/alexprotom/rust-dicom-station-pct-package
+source-code: https://github.com/alexprotom/rust-dicom-station-pct-package
+issues: https://github.com/alexprotom/rust-dicom-station-pct-package/issues
 
 platforms:
   amd64:
@@ -63,8 +68,8 @@ parts:
       - crates/prad-rti-gen
       - crates/radiograph-mlp
       - crates/pct-recon
-      - crates/pdp-gui
-    # The window (pdp-gui) is built against the X11, Wayland and xkbcommon
+      - crates/rds-pct-gui
+    # The window (rds-pct-gui) is built against the X11, Wayland and xkbcommon
     # client libraries; at run time the gnome extension provides them.
     build-packages:
       - libxkbcommon-dev
@@ -103,10 +108,10 @@ apps:
       - opengl
   # The window. The gnome extension gives it the desktop: display (X11 and
   # Wayland), fonts, file dialogs through the portal, the graphics card. Its
-  # desktop entry is snap/gui/pdp-gui.desktop. The tools it starts are the
+  # desktop entry is snap/gui/rds-pct-gui.desktop. The tools it starts are the
   # ones beside it in this snap, and run with its permissions.
-  pdp-gui:
-    command: bin/pdp-gui
+  rds-pct-gui:
+    command: bin/rds-pct-gui
     extensions: [gnome]
     plugs:
       - home

@@ -294,14 +294,14 @@ mod tests {
 
     #[test]
     fn path_membership_ignores_case_slashes_and_trailing_separators() {
-        let list = r"C:\Windows;C:\Program Files\Proton DICOM Package\;D:\bin";
+        let list = r"C:\Windows;C:\Program Files\Rust DICOM Station - pCT package\;D:\bin";
         assert!(path_contains(
             list,
-            r"c:\program files\proton dicom package"
+            r"c:\program files\rust dicom station - pct package"
         ));
         assert!(path_contains(
             list,
-            r"C:/Program Files/Proton DICOM Package"
+            r"C:/Program Files/Rust DICOM Station - pCT package"
         ));
         assert!(!path_contains(list, r"C:\Program Files\Other"));
         assert!(!path_contains(";;", r""), "empty entries never match");

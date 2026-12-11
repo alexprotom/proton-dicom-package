@@ -1,8 +1,9 @@
 //! Updating to the newest release published on GitHub.
 //!
 //! The setup program kept in the program folder does this when started with
-//! `--update` (the *Update Proton DICOM Package* shortcut), and the wizard
-//! offers it when the setup being run is older than the newest release.
+//! `--update` (the *Update Rust DICOM Station - pCT package* shortcut), and
+//! the wizard offers it when the setup being run is older than the newest
+//! release.
 //!
 //! Nothing new is trusted on the way: the latest release is found by
 //! following GitHub's own `releases/latest` redirect, the installer is the
@@ -53,7 +54,7 @@ fn agent() -> ureq::Agent {
         .timeout_read(Duration::from_secs(60))
         // HTTPS_PROXY / HTTP_PROXY, as in most clinical networks.
         .try_proxy_from_env(true)
-        .user_agent(concat!("pdp-setup/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("rds-pct-setup/", env!("CARGO_PKG_VERSION")))
         .build()
 }
 
@@ -99,7 +100,7 @@ pub fn sums_lookup(sums: &str, name: &str) -> Option<String> {
     })
 }
 
-/// Where downloads are kept: `%TEMP%\ProtonDicomPackage-update`.
+/// Where downloads are kept: `%TEMP%\RDS.pCT-package-update`.
 fn download_dir() -> PathBuf {
     std::env::temp_dir().join(format!("{PRODUCT_ID}-update"))
 }
@@ -240,14 +241,14 @@ mod tests {
     #[test]
     fn the_latest_redirect_names_the_release() {
         let r = release_from_url(
-            "https://github.com/alexprotom/proton-dicom-package/releases/tag/v0.8.9",
+            "https://github.com/alexprotom/rust-dicom-station-pct-package/releases/tag/v0.8.9",
         )
         .unwrap();
         assert_eq!(r.version, "0.8.9");
         assert_eq!(
             r.asset_url(),
-            "https://github.com/alexprotom/proton-dicom-package/releases/download/v0.8.9/\
-             proton-dicom-package-0.8.9-windows-x86_64.exe"
+            "https://github.com/alexprotom/rust-dicom-station-pct-package/releases/download/v0.8.9/\
+             rust-dicom-station-pct-package-0.8.9-windows-x86_64.exe"
         );
         assert_eq!(
             release_from_url("https://github.com/o/r/releases/tag/1.2.0?x=1")
@@ -273,15 +274,21 @@ mod tests {
         let a = "a".repeat(64);
         let b = "B".repeat(64);
         let sums = format!(
-            "{a}  proton-dicom-package-0.8.9-linux-x86_64.tar.gz\n\
-             {b} *proton-dicom-package-0.8.9-windows-x86_64.exe\n"
+            "{a}  rust-dicom-station-pct-package-0.8.9-linux-x86_64.tar.gz\n\
+             {b} *rust-dicom-station-pct-package-0.8.9-windows-x86_64.exe\n"
         );
         assert_eq!(
-            sums_lookup(&sums, "proton-dicom-package-0.8.9-windows-x86_64.exe"),
+            sums_lookup(
+                &sums,
+                "rust-dicom-station-pct-package-0.8.9-windows-x86_64.exe"
+            ),
             Some("b".repeat(64)),
             "binary-mode star accepted, hash compared in lower case"
         );
-        assert_eq!(sums_lookup(&sums, "proton-dicom-package-0.8.9.exe"), None);
+        assert_eq!(
+            sums_lookup(&sums, "rust-dicom-station-pct-package-0.8.9.exe"),
+            None
+        );
         assert_eq!(sums_lookup("nothex  x.exe\n", "x.exe"), None);
     }
 

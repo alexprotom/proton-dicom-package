@@ -26,10 +26,10 @@ use clap::Parser;
 use config::{Config, DicomAngle};
 use events::{Counts, Input};
 use image::{Axis, Grid, Radiograph};
-use pdp_core::cuts;
-use pdp_core::dicom::{self, Identity, SeriesContext};
-use pdp_core::parallel;
-use pdp_core::rtimage::{self, RtImage};
+use rds_pct_core::cuts;
+use rds_pct_core::dicom::{self, Identity, SeriesContext};
+use rds_pct_core::parallel;
+use rds_pct_core::rtimage::{self, RtImage};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -926,7 +926,7 @@ fn report(done: &Done, cfg: &Config) {
 
 /// `--init-config`: the Markdown template.
 fn init_config(path: &Path, force: bool) -> Result<(), String> {
-    if pdp_core::config::Format::of(path) != pdp_core::config::Format::Markdown {
+    if rds_pct_core::config::Format::of(path) != rds_pct_core::config::Format::Markdown {
         return Err(format!(
             "the template is Markdown: give --init-config a name ending in .md, not {}",
             path.display()
@@ -948,7 +948,7 @@ fn init_config(path: &Path, force: bool) -> Result<(), String> {
 
 /// `--convert-geometry`: a Geometry.txt as Geometry.md.
 fn convert_geometry(source: &Path, out_dir: Option<&Path>, force: bool) -> Result<PathBuf, String> {
-    if pdp_core::config::Format::of(source) == pdp_core::config::Format::Markdown {
+    if rds_pct_core::config::Format::of(source) == rds_pct_core::config::Format::Markdown {
         return Err(format!(
             "{} is Markdown already; --convert-geometry reads a Geometry.txt",
             source.display()
@@ -1020,7 +1020,7 @@ fn run(cli: Cli) -> Result<usize, String> {
     let geometry_from = cli.geometry.clone().or(geometry_from);
     cfg.validate().map_err(|e| format!("{source}: {e}"))?;
 
-    let files = pdp_core::inputs::collect(&cli.inputs, &["root"])?;
+    let files = rds_pct_core::inputs::collect(&cli.inputs, &["root"])?;
     if files.is_empty() {
         return Err("no input files".into());
     }

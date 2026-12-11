@@ -34,8 +34,8 @@ mod tv;
 
 use clap::Parser;
 use config::{Algorithm, Config, Device};
-use pdp_core::dicom;
-use pdp_core::parallel;
+use rds_pct_core::dicom;
+use rds_pct_core::parallel;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -171,7 +171,7 @@ fn grouped(n: u64) -> String {
 }
 
 fn init_config(path: &Path, force: bool) -> Result<(), String> {
-    if pdp_core::config::Format::of(path) != pdp_core::config::Format::Markdown {
+    if rds_pct_core::config::Format::of(path) != rds_pct_core::config::Format::Markdown {
         return Err(format!(
             "the template is Markdown: give --init-config a name ending in .md, not {}",
             path.display()
@@ -360,7 +360,7 @@ fn run(cli: Cli) -> Result<usize, String> {
     let geometry_from = cli.geometry.clone().or(geometry_from);
     cfg.validate().map_err(|e| format!("{source}: {e}"))?;
 
-    let files = pdp_core::inputs::collect(&cli.inputs, &["root"])?;
+    let files = rds_pct_core::inputs::collect(&cli.inputs, &["root"])?;
     let Some(first) = files.first() else {
         return Err("no input files".into());
     };
@@ -370,7 +370,7 @@ fn run(cli: Cli) -> Result<usize, String> {
     if !cli.force {
         for (key, dir) in volumes.dirs(&root) {
             let stem = key.name(volumes.every_step(), volumes.iterations());
-            if !pdp_core::ctimage::existing_slices(&dir, &stem)?.is_empty() {
+            if !rds_pct_core::ctimage::existing_slices(&dir, &stem)?.is_empty() {
                 return Err(format!(
                     "{} holds the series of an earlier run (use --force to replace it)",
                     dir.display()

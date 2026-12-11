@@ -1,6 +1,6 @@
 [package]
-name = "pdp-core"
-description = "What the Proton DICOM Package tools share: the ROOT ntuple reader, the DICOM RT Image writer and the common configuration sections"
+name = "rds-pct-core"
+description = "What the tools of Rust DICOM Station: pCT package share: the ROOT ntuple reader, the DICOM RT Image writer and the common configuration sections"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ authors.workspace = true
 repository.workspace = true
 
 # A library, not a tool: it has no src/main.rs, so neither the Windows
-# installer (pdp-pack) nor the snap check lists it.
+# installer (rds-pct-pack) nor the snap check lists it.
 
 [dependencies]
 chrono.workspace = true

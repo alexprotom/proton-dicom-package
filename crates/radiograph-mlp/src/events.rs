@@ -9,11 +9,11 @@
 
 use crate::config::Config;
 use crate::image::Grid;
-use pdp_core::cuts::Particles;
-use pdp_core::parallel;
-use pdp_core::physics::{self, Path};
-use pdp_core::rootfile::{Column, RootFile, Tree};
-use pdp_core::tracker::Dither;
+use rds_pct_core::cuts::Particles;
+use rds_pct_core::parallel;
+use rds_pct_core::physics::{self, Path};
+use rds_pct_core::rootfile::{Column, RootFile, Tree};
+use rds_pct_core::tracker::Dither;
 use std::fs::File;
 use std::path::PathBuf;
 

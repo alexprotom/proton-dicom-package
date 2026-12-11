@@ -1,5 +1,5 @@
-//! `pdp-setup` - the Windows installer for the Proton DICOM Package
-//! command-line tools.
+//! `rds-pct-setup` - the Windows installer for Rust DICOM Station: pCT
+//! package, the command-line tools and their window.
 //!
 //! Run without arguments it shows a small wizard; `--silent` and `--console`
 //! drive the same code from a terminal, and `--uninstall` (the form recorded
@@ -12,7 +12,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(not(windows))]
-compile_error!("pdp-setup installs a Windows application and only builds for Windows targets");
+compile_error!("rds-pct-setup installs a Windows application and only builds for Windows targets");
 
 mod console;
 mod existing;
@@ -34,12 +34,12 @@ use payload::Payload;
 use plan::*;
 
 const USAGE: &str = "\
-Proton DICOM Package setup
+Rust DICOM Station: pCT package setup
 
 USAGE:
-    pdp-setup [OPTIONS]
-    pdp-setup --update [--silent | --console]
-    pdp-setup --uninstall [--silent]
+    rds-pct-setup [OPTIONS]
+    rds-pct-setup --update [--silent | --console]
+    rds-pct-setup --uninstall [--silent]
 
 Run over an existing installation, the setup updates it in place: same
 folder, same choices. Options given here override the choices the
@@ -52,9 +52,11 @@ INSTALL OPTIONS:
     --no-path             do not add the program folder to PATH
     --add-to-path         add the program folder to PATH (default)
     --no-start-menu       skip the Start-menu shortcuts
-    --desktop-shortcut    add desktop shortcuts to the window and the prompt
-    --no-desktop-shortcut no desktop shortcut (default)
-    --no-folder-menu      skip \"Open Proton DICOM prompt here\" on folders
+    --desktop-shortcut    put the window on the desktop (default)
+    --no-desktop-shortcut no desktop shortcut to the window
+    --desktop-prompt      put the prompt on the desktop too
+    --no-desktop-prompt   no desktop shortcut to the prompt (default)
+    --no-folder-menu      skip \"Open pCT package prompt here\" on folders
     --no-launch           do not offer to open the prompt afterwards
     --keep-others         keep installations in other folders or the other
                           scope (by default they are removed: one copy remains)
@@ -113,12 +115,14 @@ const SILENT_FLAGS: [&str; 3] = ["--silent", "/S", "/silent"];
 /// Install options that take a value.
 const VALUE_FLAGS: [&str; 1] = ["--dir"];
 /// Install options that stand alone.
-const SWITCHES: [&str; 10] = [
+const SWITCHES: [&str; 12] = [
     "--all-users",
     "--just-me",
     "--no-start-menu",
     "--desktop-shortcut",
     "--no-desktop-shortcut",
+    "--desktop-prompt",
+    "--no-desktop-prompt",
     "--no-folder-menu",
     "--add-to-path",
     "--no-path",
@@ -179,6 +183,8 @@ fn apply_install_flags(opts: &mut Options, flags: &[String]) -> Result<()> {
             "--no-start-menu" => opts.start_menu_shortcut = false,
             "--desktop-shortcut" => opts.desktop_shortcut = true,
             "--no-desktop-shortcut" => opts.desktop_shortcut = false,
+            "--desktop-prompt" => opts.desktop_prompt = true,
+            "--no-desktop-prompt" => opts.desktop_prompt = false,
             "--no-folder-menu" => opts.folder_menu = false,
             "--add-to-path" => opts.add_to_path = true,
             "--no-path" => opts.add_to_path = false,
@@ -224,6 +230,11 @@ pub fn args_for_relaunch(o: &Options) -> String {
         " --desktop-shortcut"
     } else {
         " --no-desktop-shortcut"
+    });
+    s.push_str(if o.desktop_prompt {
+        " --desktop-prompt"
+    } else {
+        " --no-desktop-prompt"
     });
     if !o.folder_menu {
         s.push_str(" --no-folder-menu");
@@ -482,7 +493,11 @@ mod tests {
     /// swallows every flag after it.
     #[test]
     fn a_folder_ending_in_a_backslash_survives_the_relaunch() {
-        for dir in [r"D:\Apps\", r"D:\", r"D:\Apps\Proton DICOM Package\\"] {
+        for dir in [
+            r"D:\Apps\",
+            r"D:\",
+            r"D:\Apps\Rust DICOM Station - pCT package\\",
+        ] {
             let before = Options {
                 dir: PathBuf::from(dir),
                 scope: Scope::AllUsers,
@@ -503,13 +518,14 @@ mod tests {
     /// from it is a choice silently lost.
     #[test]
     fn every_choice_survives_the_elevated_relaunch() {
-        for bits in 0..32u32 {
+        for bits in 0..64u32 {
             let bit = |i: u32| bits & (1 << i) != 0;
             let before = Options {
-                dir: PathBuf::from(r"D:\Apps\Proton DICOM Package"),
+                dir: PathBuf::from(r"D:\Apps\Rust DICOM Station - pCT package"),
                 scope: Scope::AllUsers,
                 start_menu_shortcut: bit(0),
                 desktop_shortcut: bit(1),
+                desktop_prompt: bit(5),
                 add_to_path: bit(2),
                 folder_menu: bit(3),
                 launch_after: true,
@@ -522,6 +538,7 @@ mod tests {
             assert_eq!(after.scope, before.scope);
             assert_eq!(after.start_menu_shortcut, before.start_menu_shortcut);
             assert_eq!(after.desktop_shortcut, before.desktop_shortcut);
+            assert_eq!(after.desktop_prompt, before.desktop_prompt);
             assert_eq!(after.add_to_path, before.add_to_path, "PATH");
             assert_eq!(after.folder_menu, before.folder_menu);
             assert_eq!(after.remove_others, before.remove_others, "other copies");
@@ -536,7 +553,7 @@ mod tests {
     #[test]
     fn flags_override_only_what_they_name() {
         let mut base = Options {
-            dir: PathBuf::from(r"D:\Apps\PDP"),
+            dir: PathBuf::from(r"D:\Apps\pCT"),
             desktop_shortcut: true,
             add_to_path: false,
             ..Options::default()
@@ -550,7 +567,7 @@ mod tests {
         apply_install_flags(&mut base, &a.install_flags).unwrap();
         assert_eq!(
             base.dir,
-            PathBuf::from(r"D:\Apps\PDP"),
+            PathBuf::from(r"D:\Apps\pCT"),
             "the folder is kept"
         );
         assert!(base.desktop_shortcut, "the desktop shortcut stays on");

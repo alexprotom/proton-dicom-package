@@ -41,7 +41,7 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      # pdp-gui's window (eframe/winit) needs the X11, Wayland and
+      # rds-pct-gui's window (eframe/winit) needs the X11, Wayland and
       # xkbcommon headers to build on Linux - the list of Rust DICOM Station.
       - name: Install Linux GUI build dependencies
         run: |
@@ -137,8 +137,17 @@ jobs:
         working-directory: installer
         run: |
           cargo build
-          cargo run --bin pdp-pack -- --bin-dir ../target/debug --setup target/debug/pdp-setup.exe --out dist/pdp-test-setup.exe
+          cargo run --bin rds-pct-pack -- --bin-dir ../target/debug --setup target/debug/rds-pct-setup.exe --out dist/rds-pct-test-setup.exe
 
-      - name: Install, use and uninstall
+      # The last release under the package's old name, Proton DICOM Package:
+      # the smoke test installs it first, and the new setup has to remove it
+      # (installer/README.md, "An installation of Proton DICOM Package").
+      - name: Download the Proton DICOM Package 0.6.0 installer
         shell: pwsh
-        run: ./.github/scripts/smoke-test-installer.ps1 -Installer installer/dist/pdp-test-setup.exe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v0.6.0 --repo "${{ github.repository }}" --pattern 'proton-dicom-package-0.6.0-windows-x86_64.exe' --dir installer/dist
+
+      - name: Replace Proton DICOM Package, install, use and uninstall
+        shell: pwsh
+        run: ./.github/scripts/smoke-test-installer.ps1 -Installer installer/dist/rds-pct-test-setup.exe -Previous installer/dist/proton-dicom-package-0.6.0-windows-x86_64.exe

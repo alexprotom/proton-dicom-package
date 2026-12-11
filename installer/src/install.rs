@@ -49,7 +49,7 @@ pub struct Manifest {
 impl Manifest {
     pub fn render(&self) -> String {
         let mut out = String::from(
-            "# proton-dicom-package install manifest - used by pdp-setup.exe to update and uninstall.\n\
+            "# rust-dicom-station-pct-package install manifest - used by rds-pct-setup.exe to update and uninstall.\n\
              # Editing this file changes what the uninstaller removes.\n",
         );
         out.push_str(&format!("version = {}\n", self.version));
@@ -209,6 +209,7 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
             step(0.02, "Removing the other installation");
             log(format!("Removing {}", other.describe()));
             let target = crate::uninstall::Target {
+                product: other.product,
                 dir: other.dir.clone(),
                 manifest: other.manifest.clone(),
             };
@@ -222,10 +223,10 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
         }
     } else {
         for other in &others {
-            if other.scope == opts.scope {
+            if other.scope == opts.scope && other.product == Product::Current {
                 // One Apps & features entry per scope: this installation
                 // takes it over, and the copy left behind is no longer
-                // listed anywhere.
+                // listed anywhere. (A legacy one keeps its own.)
                 log(format!(
                     "Leaving {} in place. It is no longer listed in Apps & features; \
                      remove it later with \"{}\" --uninstall",
@@ -345,7 +346,8 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
                 target: &window,
                 args: "",
                 working_dir: &opts.dir,
-                description: "A window to set up and run the Proton DICOM Package tools",
+                description:
+                    "A window to set up and run the tools of Rust DICOM Station: pCT package",
                 icon: None,
             },
             Launch::Prompt => Shortcut {
@@ -353,7 +355,7 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
                 target: &cmd,
                 args: &prompt_args,
                 working_dir: &opts.dir,
-                description: "Command prompt with the Proton DICOM Package tools on PATH",
+                description: "Command prompt with the pCT package tools on PATH",
                 icon: Some(&setup),
             },
             Launch::Update => Shortcut {
@@ -403,8 +405,13 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
     let same_hive_prev = match &same {
         Some(prev) if prev.scope != opts.scope => {
             let prev_hive = prev.scope.hive();
-            match crate::uninstall::remove_registration(&prev.manifest, &opts.dir, prev_hive, &log)
-            {
+            match crate::uninstall::remove_registration(
+                Product::Current,
+                &prev.manifest,
+                &opts.dir,
+                prev_hive,
+                &log,
+            ) {
                 Ok(()) => log(format!("Removed the entries in {}", prev_hive.label())),
                 Err(e) => log(format!(
                     "Could not remove the entries in {}: {e:#}",
@@ -423,9 +430,9 @@ pub fn run(opts: &Options, payload: &Payload, sink: Sink, cancel: &AtomicBool) -
     if opts.folder_menu {
         write_folder_menu(opts, hive)?;
         manifest.folder_menu = true;
-        log("Added \"Open Proton DICOM prompt here\" to folders".into());
+        log("Added \"Open pCT package prompt here\" to folders".into());
     } else if same_hive_prev.is_some_and(|m| m.folder_menu) {
-        crate::uninstall::remove_folder_menu(hive)?;
+        crate::uninstall::remove_folder_menu(Product::Current, hive)?;
         if let Some(r) = carried.registration.as_mut() {
             r.folder_menu = false;
         }
@@ -552,7 +559,7 @@ fn write_uninstall_entry(
     size_bytes: u64,
     version: &str,
 ) -> Result<()> {
-    let key = Key::create(hive.hkey(), &uninstall_key_path())?;
+    let key = Key::create(hive.hkey(), &Product::Current.uninstall_key_path())?;
     let uninst = opts.setup_path();
     key.set_str("DisplayName", APP_NAME)?;
     key.set_str("DisplayVersion", version)?;
@@ -576,7 +583,7 @@ fn write_uninstall_entry(
     Ok(())
 }
 
-/// "Open Proton DICOM prompt here" on a folder and on the empty space inside
+/// "Open pCT package prompt here" on a folder and on the empty space inside
 /// one: a command prompt in that folder with every tool on `PATH` - the way
 /// a folder of radiographs is usually converted.
 fn write_folder_menu(opts: &Options, hive: registry::Hive) -> Result<()> {
@@ -587,9 +594,9 @@ fn write_folder_menu(opts: &Options, hive: registry::Hive) -> Result<()> {
         shell_args(&opts.shell_path(), Some("%V"))
     );
     let icon = format!("{},0", opts.setup_path().display());
-    for base in folder_menu_keys() {
+    for base in Product::Current.folder_menu_keys() {
         let k = Key::create(root, &base)?;
-        k.set_str("", "Open Proton DICOM prompt here")?;
+        k.set_str("", "Open pCT package prompt here")?;
         k.set_str("Icon", &icon)?;
         Key::create(root, &format!(r"{base}\command"))?.set_str("", &command)?;
     }
@@ -608,7 +615,7 @@ enum Place {
 enum Launch {
     /// [`GUI_EXE`], the window that runs the tools.
     Window,
-    /// The Proton DICOM prompt: `cmd.exe` running [`SHELL_CMD`].
+    /// The pCT package prompt: `cmd.exe` running [`SHELL_CMD`].
     Prompt,
     /// [`SETUP_EXE`] `--update`.
     Update,
@@ -618,16 +625,16 @@ impl Launch {
     /// The `.lnk` file name, one that [`is_our_shortcut`] accepts.
     fn file_name(self) -> String {
         match self {
-            Launch::Window => gui_shortcut_name(),
-            Launch::Prompt => prompt_shortcut_name(),
-            Launch::Update => update_shortcut_name(),
+            Launch::Window => Product::Current.window_shortcut(),
+            Launch::Prompt => Product::Current.prompt_shortcut(),
+            Launch::Update => Product::Current.update_shortcut(),
         }
     }
 }
 
 /// The shortcuts `opts` asks for, in the order they are made. The window
 /// gets them only when the payload has it (`has_window`): a pack made before
-/// `pdp-gui` existed would otherwise leave shortcuts to nothing.
+/// `rds-pct-gui` existed would otherwise leave shortcuts to nothing.
 fn wanted_shortcuts(opts: &Options, has_window: bool) -> Vec<(Place, Launch)> {
     let mut out = Vec::new();
     if opts.start_menu_shortcut {
@@ -637,10 +644,10 @@ fn wanted_shortcuts(opts: &Options, has_window: bool) -> Vec<(Place, Launch)> {
         out.push((Place::StartMenu, Launch::Prompt));
         out.push((Place::StartMenu, Launch::Update));
     }
-    if opts.desktop_shortcut {
-        if has_window {
-            out.push((Place::Desktop, Launch::Window));
-        }
+    if opts.desktop_shortcut && has_window {
+        out.push((Place::Desktop, Launch::Window));
+    }
+    if opts.desktop_prompt {
         out.push((Place::Desktop, Launch::Prompt));
     }
     out
@@ -671,7 +678,7 @@ pub fn running_in(dir: &Path, exes: &[String]) -> Option<String> {
         .cloned()
 }
 
-/// Product version: from the payload if `pdp-pack` recorded one, else ours.
+/// Product version: from the payload if `rds-pct-pack` recorded one, else ours.
 pub fn payload_version(payload: &Payload) -> String {
     payload
         .read_text("payload-info.txt")
@@ -735,7 +742,7 @@ fn remove_relative(dir: &Path, rels: &[String], log: &dyn Fn(String)) -> usize {
 
 /// Writability probe - cheaper and more honest than inspecting ACLs.
 fn check_writable(dir: &Path) -> Result<()> {
-    let probe = dir.join(".pdp-write-test");
+    let probe = dir.join(".rds-pct-write-test");
     match std::fs::write(&probe, b"x") {
         Ok(()) => {
             let _ = std::fs::remove_file(&probe);
@@ -766,47 +773,62 @@ mod shortcut_tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
-    fn opts(start_menu: bool, desktop: bool) -> Options {
+    fn opts(start_menu: bool, desktop: bool, desktop_prompt: bool) -> Options {
         Options {
             start_menu_shortcut: start_menu,
             desktop_shortcut: desktop,
+            desktop_prompt,
             ..Options::default()
         }
     }
 
     #[test]
-    fn the_window_gets_a_start_menu_shortcut_and_a_desktop_one_when_asked() {
-        assert!(has_window(&strings(&["prad-rti-gen.exe", "PDP-GUI.exe"])));
+    fn the_window_gets_a_start_menu_shortcut_and_a_desktop_one() {
+        assert!(has_window(&strings(&[
+            "prad-rti-gen.exe",
+            "RDS-PCT-GUI.exe"
+        ])));
         assert_eq!(
-            wanted_shortcuts(&opts(true, false), true),
+            wanted_shortcuts(&Options::default(), true),
             vec![
                 (Place::StartMenu, Launch::Window),
                 (Place::StartMenu, Launch::Prompt),
                 (Place::StartMenu, Launch::Update),
+                (Place::Desktop, Launch::Window),
             ],
-            "the defaults: Start menu only"
+            "the defaults: the Start menu, and the window on the desktop"
         );
         assert_eq!(
-            wanted_shortcuts(&opts(false, true), true),
+            wanted_shortcuts(&opts(false, true, true), true),
             vec![
                 (Place::Desktop, Launch::Window),
                 (Place::Desktop, Launch::Prompt)
-            ]
+            ],
+            "the prompt on the desktop when asked"
         );
-        assert!(wanted_shortcuts(&opts(false, false), true).is_empty());
+        assert_eq!(
+            wanted_shortcuts(&opts(false, false, true), true),
+            vec![(Place::Desktop, Launch::Prompt)],
+            "the two desktop shortcuts are separate choices"
+        );
+        assert!(wanted_shortcuts(&opts(false, false, false), true).is_empty());
     }
 
     /// A pack made before the window existed: a shortcut to a missing
-    /// `pdp-gui.exe` would only show an error.
+    /// `rds-pct-gui.exe` would only show an error.
     #[test]
-    fn no_shortcut_to_the_window_is_made_when_the_payload_has_no_pdp_gui() {
-        let tools = strings(&["prad-rti-gen.exe", "radiograph-mlp.exe", "pdp-setup.exe"]);
+    fn no_shortcut_to_the_window_is_made_when_the_payload_has_no_rds_pct_gui() {
+        let tools = strings(&[
+            "prad-rti-gen.exe",
+            "radiograph-mlp.exe",
+            "rds-pct-setup.exe",
+        ]);
         assert!(!has_window(&tools));
         assert!(
-            !has_window(&strings(&["bin/pdp-gui.exe"])),
+            !has_window(&strings(&["bin/rds-pct-gui.exe"])),
             "only a program at the top of the payload is installed next to the tools"
         );
-        let wanted = wanted_shortcuts(&opts(true, true), has_window(&tools));
+        let wanted = wanted_shortcuts(&opts(true, true, true), has_window(&tools));
         assert!(wanted.iter().all(|(_, l)| *l != Launch::Window));
         assert_eq!(
             wanted,
@@ -824,7 +846,7 @@ mod shortcut_tests {
     #[test]
     fn every_shortcut_the_installation_makes_is_one_it_can_remove_again() {
         let folder = PathBuf::from(r"C:\Users\a\Desktop");
-        for (_, launch) in wanted_shortcuts(&opts(true, true), true) {
+        for (_, launch) in wanted_shortcuts(&opts(true, true, true), true) {
             let link = folder.join(launch.file_name());
             assert!(is_our_shortcut(&link), "{}", link.display());
         }
@@ -846,7 +868,7 @@ mod update_tests {
             "retired-tool.exe",
             "docs/old-page.md",
             "docs/prad-rti-gen.md",
-            "pdp-setup.exe",
+            "rds-pct-setup.exe",
         ]);
         let new = strings(&["prad-rti-gen.exe", "DOCS/prad-rti-gen.md", "new-tool.exe"]);
         assert_eq!(
@@ -861,7 +883,7 @@ mod update_tests {
         let files = strings(&[
             "a.exe",
             "docs/b.md",
-            "pdp-setup.exe",
+            "rds-pct-setup.exe",
             "install-manifest.txt",
         ]);
         assert!(obsolete_files(&files, &files).is_empty());
@@ -874,11 +896,11 @@ mod update_tests {
     fn an_unfinished_update_still_lists_what_the_previous_installation_had() {
         let new = Manifest {
             version: "0.2.0".into(),
-            install_dir: PathBuf::from(r"C:\PDP"),
+            install_dir: PathBuf::from(r"C:\pCT"),
             files: strings(&["prad-rti-gen.exe", "docs/prad-rti-gen.md"]),
             ..Manifest::default()
         };
-        let link = PathBuf::from(r"C:\Users\a\Desktop\Proton DICOM Package prompt.lnk");
+        let link = PathBuf::from(r"C:\Users\a\Desktop\Rust DICOM Station - pCT package prompt.lnk");
         let carried = Carried {
             files: strings(&["retired-tool.exe", "DOCS/prad-rti-gen.md"]),
             shortcuts: vec![link.clone()],
@@ -914,9 +936,9 @@ mod update_tests {
     /// copied, so it is taken back - and only that.
     #[test]
     fn a_first_installation_that_stops_takes_its_files_back() {
-        let root = std::env::temp_dir().join(format!("pdp-abandon-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("rds-pct-abandon-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let dir = root.join("Proton DICOM Package");
+        let dir = root.join(PLAIN_NAME);
         std::fs::create_dir_all(dir.join("docs")).unwrap();
         std::fs::write(dir.join("prad-rti-gen.exe"), b"x").unwrap();
         std::fs::write(dir.join("docs").join("a.md"), b"x").unwrap();
@@ -943,15 +965,16 @@ mod update_tests {
     /// shortcuts, PATH and all - and adds the files this run brought.
     #[test]
     fn an_update_that_stops_keeps_the_previous_manifest_and_adds_the_new_files() {
-        let root = std::env::temp_dir().join(format!("pdp-abandon-upd-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("rds-pct-abandon-upd-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let opts = Options {
             dir: root.clone(),
             ..Options::default()
         };
-        let link = PathBuf::from(r"C:\Users\a\Desktop\Proton DICOM Package prompt.lnk");
+        let link = PathBuf::from(r"C:\Users\a\Desktop\Rust DICOM Station - pCT package prompt.lnk");
         let prev = crate::existing::Installed {
+            product: Product::Current,
             scope: Scope::CurrentUser,
             dir: root.clone(),
             version: "0.1.0".into(),
@@ -960,7 +983,7 @@ mod update_tests {
                 install_dir: root.clone(),
                 path_added: true,
                 folder_menu: true,
-                files: strings(&["prad-rti-gen.exe", "pdp-setup.exe"]),
+                files: strings(&["prad-rti-gen.exe", "rds-pct-setup.exe"]),
                 shortcuts: vec![link.clone()],
                 ..Manifest::default()
             },
@@ -971,7 +994,7 @@ mod update_tests {
         assert_eq!(m.version, "0.1.0", "still the installed version");
         assert_eq!(
             m.files,
-            strings(&["prad-rti-gen.exe", "pdp-setup.exe", "new-tool.exe"])
+            strings(&["prad-rti-gen.exe", "rds-pct-setup.exe", "new-tool.exe"])
         );
         assert_eq!(m.shortcuts, vec![link]);
         assert!(m.path_added && m.folder_menu);
@@ -982,12 +1005,14 @@ mod update_tests {
     fn the_manifest_round_trips() {
         let m = Manifest {
             version: "0.1.1".into(),
-            install_dir: PathBuf::from(r"C:\Program Files\Proton DICOM Package"),
+            install_dir: PathBuf::from(r"C:\Program Files\Rust DICOM Station - pCT package"),
             machine_wide: true,
             path_added: true,
             folder_menu: false,
             files: strings(&["prad-rti-gen.exe", "docs/prad-rti-gen.md"]),
-            shortcuts: vec![PathBuf::from(r"C:\x\Proton DICOM Package prompt.lnk")],
+            shortcuts: vec![PathBuf::from(
+                r"C:\x\Rust DICOM Station - pCT package prompt.lnk",
+            )],
         };
         let back = Manifest::parse(&m.render());
         assert_eq!(back.version, m.version);

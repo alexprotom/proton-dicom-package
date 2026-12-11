@@ -15,8 +15,8 @@
 
 use crate::config::Config;
 use crate::filter::Filtered;
-use pdp_core::parallel;
-use pdp_core::physics::{self, Hits, Path, Slab};
+use rds_pct_core::parallel;
+use rds_pct_core::physics::{self, Hits, Path, Slab};
 use std::ops::Range;
 
 /// How far the grid may reach from the rotation axis, cm: what 16-bit

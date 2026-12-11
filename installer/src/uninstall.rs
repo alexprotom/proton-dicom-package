@@ -14,6 +14,9 @@ use crate::win::registry::{self, Hive};
 
 /// Everything the uninstaller needs to know, resolved from disk.
 pub struct Target {
+    /// This product, or the one it was before ([`legacy`]), when a setup
+    /// removes an installation of that.
+    pub product: Product,
     pub dir: PathBuf,
     pub manifest: Manifest,
 }
@@ -39,7 +42,11 @@ pub fn discover(dir: Option<PathBuf>) -> Result<Target> {
     if manifest.install_dir.as_os_str().is_empty() {
         manifest.install_dir = dir.clone();
     }
-    Ok(Target { dir, manifest })
+    Ok(Target {
+        product: Product::Current,
+        dir,
+        manifest,
+    })
 }
 
 /// True when the running uninstaller lives inside the folder it must delete.
@@ -105,7 +112,7 @@ pub fn run(target: &Target, sink: Sink) -> Result<()> {
     } else {
         Hive::CurrentUser
     };
-    remove_registration(m, dir, hive, &log)?;
+    remove_registration(target.product, m, dir, hive, &log)?;
 
     // ---- shortcuts --------------------------------------------------------
     step(0.15, "Removing shortcuts");
@@ -130,7 +137,7 @@ pub fn run(target: &Target, sink: Sink) -> Result<()> {
     let total = m.files.len().max(1) as f32;
     let mut dirs: Vec<PathBuf> = Vec::new();
     for (i, rel) in m.files.iter().enumerate() {
-        if is_setup_exe(rel) {
+        if is_setup_exe(target.product, rel) {
             continue; // handled last, it may be the running image
         }
         let Some(path) = safe_relative(dir, rel) else {
@@ -163,7 +170,7 @@ pub fn run(target: &Target, sink: Sink) -> Result<()> {
     // ---- the last few files -----------------------------------------------
     step(0.9, "Cleaning up");
     let _ = remove_with_retry(&dir.join(MANIFEST_FILE));
-    for name in [SETUP_EXE, SETUP_EXE_OLD] {
+    for name in target.product.setup_exes() {
         let _ = remove_with_retry(&dir.join(name));
     }
     // Only removes the folder when nothing unexpected is left in it.
@@ -179,31 +186,32 @@ pub fn run(target: &Target, sink: Sink) -> Result<()> {
     Ok(())
 }
 
-/// Undo the registry entries in `hive` of the installation in `dir`: its
-/// Apps & features key, the folder context menu when it made one, and its
-/// `PATH` entry when it added one. Also used by an update that moves an
-/// installation to the other scope.
+/// Undo the registry entries in `hive` of `product`'s installation in
+/// `dir`: its Apps & features key, the folder context menu when it made
+/// one, and its `PATH` entry when it added one. Also used by an update that
+/// moves an installation to the other scope.
 ///
 /// There is one Apps & features key and one folder-menu verb per hive, named
 /// after the product, not the folder. A copy that was kept when another one
 /// was installed in the same scope (`--keep-others`) no longer owns them:
 /// they describe the newer installation and stay.
 pub fn remove_registration(
+    product: Product,
     m: &Manifest,
     dir: &Path,
     hive: Hive,
     log: &dyn Fn(String),
 ) -> Result<()> {
-    match registered_dir(hive).filter(|owner| !paths_equal(owner, dir)) {
+    match registered_dir(product, hive).filter(|owner| !paths_equal(owner, dir)) {
         Some(owner) => log(format!(
             "Left the Apps & features entry and the folder menu in place: they belong to \
              the installation in {}",
             owner.display()
         )),
         None => {
-            registry::delete_tree(hive.hkey(), &uninstall_key_path())?;
+            registry::delete_tree(hive.hkey(), &product.uninstall_key_path())?;
             if m.folder_menu {
-                remove_folder_menu(hive)?;
+                remove_folder_menu(product, hive)?;
                 log("Removed the folder context-menu entry".into());
             }
         }
@@ -227,9 +235,10 @@ pub fn remove_registration(
     Ok(())
 }
 
-/// The folder the hive's Apps & features entry names, if there is an entry.
-fn registered_dir(hive: Hive) -> Option<PathBuf> {
-    registry::Key::open(hive.hkey(), &uninstall_key_path(), false)
+/// The folder `product`'s Apps & features entry in `hive` names, if there
+/// is an entry.
+fn registered_dir(product: Product, hive: Hive) -> Option<PathBuf> {
+    registry::Key::open(hive.hkey(), &product.uninstall_key_path(), false)
         .ok()?
         .get_str("InstallLocation")
         .map(|s| s.trim().to_string())
@@ -237,9 +246,10 @@ fn registered_dir(hive: Hive) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Remove the folder verbs `install::write_folder_menu` created.
-pub fn remove_folder_menu(hive: Hive) -> Result<()> {
-    for key in folder_menu_keys() {
+/// Remove the folder verbs `install::write_folder_menu` created (or the
+/// [`legacy`] setup did).
+pub fn remove_folder_menu(product: Product, hive: Hive) -> Result<()> {
+    for key in product.folder_menu_keys() {
         registry::delete_tree(hive.hkey(), &key)?;
     }
     Ok(())
@@ -271,7 +281,7 @@ fn remove_with_retry(path: &Path) -> std::io::Result<()> {
     last
 }
 
-/// The setup program kept in the folder.
-fn is_setup_exe(rel: &str) -> bool {
-    rel.eq_ignore_ascii_case(SETUP_EXE)
+/// The setup program `product` keeps in its folder.
+fn is_setup_exe(product: Product, rel: &str) -> bool {
+    rel.eq_ignore_ascii_case(product.setup_exes()[0])
 }

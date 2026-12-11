@@ -1,4 +1,4 @@
-//! pdp-core - what the Proton DICOM Package tools share.
+//! rds-pct-core - what the tools of Rust DICOM Station: pCT package share.
 //!
 //! * [`rootfile`]: a reader for the columns of a ROOT `TNtuple`;
 //! * [`inputs`]: the input files of a run - files, folders and wildcards;

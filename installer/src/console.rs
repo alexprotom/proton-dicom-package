@@ -49,7 +49,8 @@ pub fn run_install(
         println!("Scope               : {}", opts.scope.label());
         println!("Add to PATH         : {}", yes_no(opts.add_to_path));
         println!("Start menu shortcut : {}", yes_no(opts.start_menu_shortcut));
-        println!("Desktop shortcut    : {}", yes_no(opts.desktop_shortcut));
+        println!("Desktop: the window : {}", yes_no(opts.desktop_shortcut));
+        println!("Desktop: the prompt : {}", yes_no(opts.desktop_prompt));
         println!("Folder context menu : {}", yes_no(opts.folder_menu));
         println!(
             "Program files       : {}",

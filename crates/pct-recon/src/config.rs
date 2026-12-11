@@ -1,14 +1,14 @@
 //! Configuration file: Markdown with the values in tables
-//! (`pdp_core::config::parse_markdown`). The template `pct-recon.md` is
+//! (`rds_pct_core::config::parse_markdown`). The template `pct-recon.md` is
 //! compiled in and serves as the built-in defaults; a user file only needs
 //! to contain the keys it wants to change.
 
-use pdp_core::config::{Format, finite};
-pub use pdp_core::config::{PatientCfg, StudyCfg};
-use pdp_core::ctimage::{self, Axis, Direction, Layout, Scale};
-pub use pdp_core::cuts::CutsCfg;
-use pdp_core::physics;
-pub use pdp_core::tracker::{BeamCfg, InputCfg, TrackerCfg, Turn};
+use rds_pct_core::config::{Format, finite};
+pub use rds_pct_core::config::{PatientCfg, StudyCfg};
+use rds_pct_core::ctimage::{self, Axis, Direction, Layout, Scale};
+pub use rds_pct_core::cuts::CutsCfg;
+use rds_pct_core::physics;
+pub use rds_pct_core::tracker::{BeamCfg, InputCfg, TrackerCfg, Turn};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -182,18 +182,18 @@ impl AnglesCfg {
 impl Config {
     /// Built-in defaults.
     pub fn default_config() -> Config {
-        pdp_core::config::built_in(DEFAULT_CONFIG, Format::Markdown)
+        rds_pct_core::config::built_in(DEFAULT_CONFIG, Format::Markdown)
     }
 
     /// Load a config file and overlay it on the built-in defaults. The
     /// command line may still change it: [`Config::validate`] comes after.
     pub fn load(path: &Path) -> Result<Config, String> {
-        pdp_core::config::load(DEFAULT_CONFIG, Format::Markdown, path)
+        rds_pct_core::config::load(DEFAULT_CONFIG, Format::Markdown, path)
     }
 
     /// Find the config file to use when none is given on the command line.
     pub fn locate() -> Option<PathBuf> {
-        pdp_core::config::locate(&CONFIG_LOCATIONS)
+        rds_pct_core::config::locate(&CONFIG_LOCATIONS)
     }
 
     /// Apply `tracker.geometry_file`, which is relative to `base`, the
@@ -358,16 +358,16 @@ impl Config {
     }
 
     /// The cells of the cuts.
-    pub fn cut_grid(&self) -> pdp_core::cuts::CutGrid {
+    pub fn cut_grid(&self) -> rds_pct_core::cuts::CutGrid {
         let (nx, ny) = self.cut_cells();
-        pdp_core::cuts::CutGrid::new(nx, ny, self.cuts.cell_size_cm)
+        rds_pct_core::cuts::CutGrid::new(nx, ny, self.cuts.cell_size_cm)
     }
 
     /// What the path calculation needs: the image plane and the middle of
     /// the slab are the rotation axis, as in `Filter.C`.
     pub fn setup(&self) -> physics::Setup {
         let z = self.angles.axis_z_cm;
-        pdp_core::tracker::setup(&self.tracker, &self.beam, z, z)
+        rds_pct_core::tracker::setup(&self.tracker, &self.beam, z, z)
     }
 
     /// Lower and upper corner of the voxel grid, cm, in the frame of the

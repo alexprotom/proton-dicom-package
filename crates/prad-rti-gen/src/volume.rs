@@ -1,5 +1,5 @@
 //! A reconstructed proton CT volume, read from the ROOT ntuple of the
-//! reconstruction. `pdp_core::ctimage` cuts it into the slices of a DICOM
+//! reconstruction. `rds_pct_core::ctimage` cuts it into the slices of a DICOM
 //! series.
 //!
 //! The ntuple has one entry per voxel and iteration - the iteration, the
@@ -20,8 +20,8 @@
 //! in or shifted voxel would be invisible in the images.
 
 use crate::config::VolumeCfg;
-use pdp_core::ctimage;
-use pdp_core::rootfile::{Column, RootFile};
+use rds_pct_core::ctimage;
+use rds_pct_core::rootfile::{Column, RootFile};
 use std::collections::BTreeMap;
 use std::io::{Read, Seek};
 use std::path::Path;

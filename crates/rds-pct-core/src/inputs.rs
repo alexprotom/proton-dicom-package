@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn a_folder_gives_its_files_of_the_wanted_kinds_in_natural_order() {
-        let dir = std::env::temp_dir().join(format!("pdp-core-inputs-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rds-pct-core-inputs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for name in ["W_10.root", "W_2.ROOT", "notes.txt", "W_1.root"] {

@@ -2,7 +2,7 @@
 //! particles the reconstruction uses, with the entry and exit points of
 //! the slab each one crossed.
 //!
-//! The file is read in blocks, each a job of its own ([`pdp_core::parallel`]):
+//! The file is read in blocks, each a job of its own ([`rds_pct_core::parallel`]):
 //! read and unpack the columns, drop what the plain cuts drop, trace the
 //! rest to the plane of the rotation axis. Then every projection (angle
 //! bin) goes through the statistical cuts on its own. The result is the
@@ -10,11 +10,11 @@
 //! projection, and the particles of each in the order of the file.
 
 use crate::config::Config;
-use pdp_core::cuts::{self, Particles};
-use pdp_core::parallel;
-use pdp_core::physics::{self, Crossing, Path};
-use pdp_core::rootfile::{Column, RootFile, Tree};
-use pdp_core::tracker::Dither;
+use rds_pct_core::cuts::{self, Particles};
+use rds_pct_core::parallel;
+use rds_pct_core::physics::{self, Crossing, Path};
+use rds_pct_core::rootfile::{Column, RootFile, Tree};
+use rds_pct_core::tracker::Dither;
 use std::fs::File;
 use std::path::PathBuf;
 

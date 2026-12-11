@@ -1,4 +1,4 @@
-# pdp-gui
+# rds-pct-gui
 
 A window for the tools of the package. It does nothing a tool does not do
 on the command line: it holds what a run needs - the input files, the
@@ -7,9 +7,13 @@ a configuration file, starts the tool with it, and shows what the tool
 prints.
 
 ```text
-pdp-gui              # opens the window
-pdp-gui --version
+rds-pct-gui              # opens the window
+rds-pct-gui --version
 ```
+
+Without a prompt: on Windows the installer puts the window on the Start
+menu and the desktop as *Rust DICOM Station - pCT package*; the snap puts
+it in the applications menu as *Rust DICOM Station: pCT package*.
 
 It looks like Rust DICOM Station: the same toolkit (egui), dark by default
 (*View ▸ Appearance* for light), the same folding sections and forms.
@@ -89,7 +93,7 @@ One tool runs at a time: a tool takes all processors but two, or the
 graphics card. Closing the window while a tool runs asks first, and stops
 the tool.
 
-The tools are looked for next to `pdp-gui` - the installation folder,
+The tools are looked for next to `rds-pct-gui` - the installation folder,
 cargo's `target/` folder and the snap hold them together - then on the
 `PATH`.
 
@@ -101,11 +105,14 @@ screen and the appearance:
 
 | system | folder |
 |---|---|
-| Windows | `%LOCALAPPDATA%\ProtonDicomPackage` |
-| Linux | `~/.config/proton-dicom-package` (`$XDG_CONFIG_HOME`; in the snap, the snap's own) |
-| macOS | `~/Library/Application Support/ProtonDicomPackage` |
+| Windows | `%LOCALAPPDATA%\RDS.pCT-package` |
+| Linux | `~/.config/rust-dicom-station-pct-package` (`$XDG_CONFIG_HOME`; in the snap, the snap's own) |
+| macOS | `~/Library/Application Support/RDS.pCT-package` |
 
 `pct-recon.md`, `radiograph-mlp.md` and `prad-rti-gen.toml` there are the
 settings of the tabs, in the tools' own formats, and the configuration file
-the last run of each tool was given; `pdp-gui.toml` holds the rest. *Help*
-names the folder.
+the last run of each tool was given; `rds-pct-gui.toml` holds the rest.
+*Help* names the folder. (Up to 0.6.0, as `pdp-gui`, the window kept them
+in `ProtonDicomPackage` / `proton-dicom-package`; those are not read any
+more - to keep them, copy the files across and rename `pdp-gui.toml` to
+`rds-pct-gui.toml`.)

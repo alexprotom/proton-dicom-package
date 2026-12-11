@@ -52,7 +52,7 @@ pct-recon --init-config                   # write the commented pct-recon.md
 
 Several input files are one scan: their particles make one volume, named
 after the first file. The exit status is 0 when the series were written, 1
-otherwise. In the snap the command is `proton-dicom-package.pct-recon`
+otherwise. In the snap the command is `rust-dicom-station-pct-package.pct-recon`
 ([snap.md](snap.md)).
 
 ## Input

@@ -1,5 +1,5 @@
-# proton-dicom-package — command-line utilities for proton radiography and CT
-# data in DICOM.
+# rust-dicom-station-pct-package (Rust DICOM Station: pCT package) —
+# command-line utilities for proton radiography and CT data in DICOM.
 #
 # Every tool is a crate under crates/. They share one version, set here: the
 # release workflow reads it (first `version = "…"` line of this file), tags the
@@ -13,16 +13,16 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
 authors = ["Alexander Pryanichnikov"]
-repository = "https://github.com/alexprotom/proton-dicom-package"
+repository = "https://github.com/alexprotom/rust-dicom-station-pct-package"
 
 [workspace.dependencies]
 # What the tools share (ROOT reader, DICOM writers, common configuration).
-pdp-core = { path = "crates/pdp-core" }
+rds-pct-core = { path = "crates/rds-pct-core" }
 chrono = "0.4"
 clap = { version = "4", features = ["derive"] }
 dicom-core = "0.10"
@@ -38,13 +38,13 @@ wgpu = { version = "30", default-features = false, features = ["std", "parking_l
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
 uuid = { version = "1", features = ["v4"] }
-# The window of pdp-gui: egui, the version Rust DICOM Station is drawn with,
+# The window of rds-pct-gui: egui, the version Rust DICOM Station is drawn with,
 # on the same wgpu as pct-recon (`wgpu_no_default_features`: the backends
 # are those of the wgpu line above, so building the GUI next to pct-recon
 # does not change pct-recon). rfd: the system's file dialogs.
 eframe = { version = "0.36", default-features = false, features = ["accesskit", "default_fonts", "links", "wgpu_no_default_features", "wayland", "x11"] }
 rfd = "0.17"
-# The Windows executable's icon resource (pdp-gui's build script).
+# The Windows executable's icon resource (rds-pct-gui's build script).
 winresource = "0.1"
 
 [profile.release]

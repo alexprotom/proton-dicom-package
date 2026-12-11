@@ -2,11 +2,11 @@
 //! compiled in and serves as the built-in defaults; a user file only needs to
 //! contain the keys it wants to change.
 
-use pdp_core::config::{Format, finite};
+use rds_pct_core::config::{Format, finite};
 // The sections and types that mean the same in every tool of the package.
-pub use pdp_core::config::{PatientCfg, RtGeometryCfg as GeometryCfg, StudyCfg, Unit};
+pub use rds_pct_core::config::{PatientCfg, RtGeometryCfg as GeometryCfg, StudyCfg, Unit};
 // How a volume lies in the patient and how it is stored, shared with pct-recon.
-pub use pdp_core::ctimage::{Axis, Direction, Scale, check_slice_thickness};
+pub use rds_pct_core::ctimage::{Axis, Direction, Scale, check_slice_thickness};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -85,12 +85,12 @@ pub struct VolumeCfg {
 impl Config {
     /// Built-in defaults.
     pub fn default_config() -> Config {
-        pdp_core::config::built_in(DEFAULT_CONFIG, Format::Toml)
+        rds_pct_core::config::built_in(DEFAULT_CONFIG, Format::Toml)
     }
 
     /// Load a config file and overlay it on the built-in defaults.
     pub fn load(path: &Path) -> Result<Config, String> {
-        let cfg: Config = pdp_core::config::load(DEFAULT_CONFIG, Format::Toml, path)?;
+        let cfg: Config = rds_pct_core::config::load(DEFAULT_CONFIG, Format::Toml, path)?;
         cfg.validate()
             .map_err(|e| format!("config {}: {e}", path.display()))?;
         Ok(cfg)
@@ -98,7 +98,7 @@ impl Config {
 
     /// Find the config file to use when none is given on the command line.
     pub fn locate() -> Option<PathBuf> {
-        pdp_core::config::locate(&[CONFIG_FILE_NAME])
+        rds_pct_core::config::locate(&[CONFIG_FILE_NAME])
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -121,7 +121,7 @@ impl Config {
         {
             return Err("image.pixel_spacing_mm values must be > 0".into());
         }
-        pdp_core::rtimage::validate(
+        rds_pct_core::rtimage::validate(
             im.rescale_slope,
             &im.rt_image_position_mm,
             &im.window,
@@ -135,8 +135,8 @@ impl Config {
 
 impl VolumeCfg {
     /// How the grid lies in the patient and along which axis it is cut.
-    pub fn layout(&self) -> pdp_core::ctimage::Layout {
-        pdp_core::ctimage::Layout {
+    pub fn layout(&self) -> rds_pct_core::ctimage::Layout {
+        rds_pct_core::ctimage::Layout {
             slice_axis: self.slice_axis,
             patient_axes: self.patient_axes,
         }
@@ -164,13 +164,13 @@ impl VolumeCfg {
         if !self.rescale_slope.is_finite() || self.rescale_slope <= 0.0 {
             return Err("volume.rescale_slope must be > 0".into());
         }
-        pdp_core::ctimage::HuCurve::new(&self.hu_to_rsp)
+        rds_pct_core::ctimage::HuCurve::new(&self.hu_to_rsp)
             .map_err(|e| format!("volume.hu_to_rsp {e}"))?;
         finite("volume.window", &self.window)?;
         if !matches!(self.window.len(), 0 | 2) {
             return Err("volume.window must be [] or [centre, width]".into());
         }
-        pdp_core::ctimage::check_patient_axes(&self.patient_axes)
+        rds_pct_core::ctimage::check_patient_axes(&self.patient_axes)
             .map_err(|e| format!("volume.patient_axes {e}"))?;
         Ok(())
     }
@@ -192,7 +192,7 @@ mod tests {
             [Direction::L, Direction::S, Direction::P]
         );
         assert_eq!(cfg.volume.output, Scale::Hu);
-        let curve = pdp_core::ctimage::HuCurve::new(&cfg.volume.hu_to_rsp).unwrap();
+        let curve = rds_pct_core::ctimage::HuCurve::new(&cfg.volume.hu_to_rsp).unwrap();
         assert!(curve.hu(1.0).abs() < 5.0, "water {} HU", curve.hu(1.0));
     }
 

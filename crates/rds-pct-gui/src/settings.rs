@@ -3,14 +3,14 @@
 //! explains it there, the template's value as the default, and the value
 //! being edited.
 //!
-//! The values of the template are read by `pdp_core::config::parse`, the
+//! The values of the template are read by `rds_pct_core::config::parse`, the
 //! reader the tool itself uses; the template is only scanned here for what
 //! that reader leaves out, the order and the explanations. Every key the
 //! reader finds must have been found by the scan, and the other way round:
 //! otherwise the template is refused (a test reads all three).
 
 use crate::tools;
-use pdp_core::config::{self, Format};
+use rds_pct_core::config::{self, Format};
 use std::path::Path;
 
 /// The settings of one tool.
@@ -312,7 +312,7 @@ impl Settings {
             Format::Markdown => {
                 out.push_str(&format!(
                     "# {tool} configuration\n\n\
-                     Written by pdp-gui {version}. Only the **value** column is read; the \
+                     Written by rds-pct-gui {version}. Only the **value** column is read; the \
                      *meaning* column\nis the explanation of {tool}'s own template. Run it \
                      with `{tool} --config <this file>`.\n"
                 ));
@@ -336,7 +336,7 @@ impl Settings {
             }
             Format::Toml => {
                 out.push_str(&format!(
-                    "# {tool} configuration, written by pdp-gui {version}.\n\
+                    "# {tool} configuration, written by rds-pct-gui {version}.\n\
                      # Run it with:  {tool} --config <this file>\n"
                 ));
                 for s in &self.sections {
@@ -385,7 +385,7 @@ struct Scanned {
 }
 
 /// The sections, tables and texts of a Markdown template, read as
-/// `pdp_core::config::parse_markdown` reads them.
+/// `rds_pct_core::config::parse_markdown` reads them.
 fn scan_markdown(text: &str) -> Vec<Scanned> {
     let lines: Vec<&str> = text.lines().collect();
     let mut out: Vec<Scanned> = Vec::new();
@@ -704,7 +704,7 @@ mod tests {
 
     #[test]
     fn a_file_that_names_some_keys_leaves_the_others_at_their_defaults() {
-        let dir = std::env::temp_dir().join(format!("pdp-gui-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rds-pct-gui-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("pct-recon.md");
         std::fs::write(

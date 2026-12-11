@@ -1,13 +1,13 @@
 //! A WEPL map read from a ROOT scan, as a DICOM RT Image.
 //!
 //! What an RT Image of the package looks like is defined once, in
-//! `pdp_core::rtimage`; this is what `prad-rti-gen` puts into it.
+//! `rds_pct_core::rtimage`; this is what `prad-rti-gen` puts into it.
 
 use crate::PRODUCT;
 use crate::config::Config;
 use crate::reader::Image;
-use pdp_core::dicom::{Identity, SeriesContext};
-use pdp_core::rtimage::{RtImage, Summary};
+use rds_pct_core::dicom::{Identity, SeriesContext};
+use rds_pct_core::rtimage::{RtImage, Summary};
 use std::path::Path;
 
 pub fn write_rt_image(
@@ -44,7 +44,7 @@ pub fn write_rt_image(
         cfg.input.wepl_unit.name()
     );
 
-    pdp_core::rtimage::write_rt_image(
+    rds_pct_core::rtimage::write_rt_image(
         &RtImage {
             rows: img.rows,
             cols: img.cols,

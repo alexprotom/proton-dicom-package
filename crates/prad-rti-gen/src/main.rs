@@ -18,7 +18,7 @@ mod volume;
 
 use clap::Parser;
 use config::Config;
-use pdp_core::dicom;
+use rds_pct_core::dicom;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -73,7 +73,7 @@ const PRODUCT: dicom::Product = dicom::Product {
 /// A `.root` file is a reconstructed volume; everything else is read as a
 /// radiograph in text form, as before volumes were supported.
 fn is_volume(input: &Path) -> bool {
-    pdp_core::inputs::has_extension(input, &["root"])
+    rds_pct_core::inputs::has_extension(input, &["root"])
 }
 
 fn output_path(input: &Path, out_dir: Option<&Path>) -> PathBuf {
@@ -123,7 +123,7 @@ fn convert_volume(
     }
 
     let vol = volume::read_volume(input, &cfg.volume, run.iteration)?;
-    let slices = pdp_core::ctimage::slice(&vol.grid, &cfg.volume.layout(), run.thickness_mm)?;
+    let slices = rds_pct_core::ctimage::slice(&vol.grid, &cfg.volume.layout(), run.thickness_mm)?;
 
     // Only now, with the new series ready, do the old slices go. All of
     // them: a series that got shorter must not keep the tail of the old one,
@@ -223,7 +223,7 @@ fn run(cli: Cli) -> Result<usize, String> {
         (None, n) => Some(n),
     };
 
-    let files = pdp_core::inputs::collect(&cli.inputs, &["txt", "root"])?;
+    let files = rds_pct_core::inputs::collect(&cli.inputs, &["txt", "root"])?;
     if files.is_empty() {
         return Err("no input files".into());
     }

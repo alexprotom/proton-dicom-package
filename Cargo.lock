@@ -2526,45 +2526,18 @@ dependencies = [
 
 [[package]]
 name = "pct-recon"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "bytemuck",
  "clap",
  "dicom-core",
  "dicom-dictionary-std",
  "dicom-object",
- "pdp-core",
  "pollster 0.4.0",
+ "rds-pct-core",
  "serde",
  "toml 0.9.12+spec-1.1.0",
  "wgpu",
-]
-
-[[package]]
-name = "pdp-core"
-version = "0.6.0"
-dependencies = [
- "chrono",
- "dicom-core",
- "dicom-dictionary-std",
- "dicom-object",
- "miniz_oxide 0.8.9",
- "serde",
- "toml 0.9.12+spec-1.1.0",
- "uuid",
-]
-
-[[package]]
-name = "pdp-gui"
-version = "0.6.0"
-dependencies = [
- "eframe",
- "pdp-core",
- "rfd",
- "serde",
- "toml 0.9.12+spec-1.1.0",
- "wgpu",
- "winresource",
 ]
 
 [[package]]
@@ -2752,13 +2725,13 @@ dependencies = [
 
 [[package]]
 name = "prad-rti-gen"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "dicom-core",
  "dicom-dictionary-std",
  "dicom-object",
- "pdp-core",
+ "rds-pct-core",
  "serde",
 ]
 
@@ -2840,14 +2813,14 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "radiograph-mlp"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "dicom-core",
  "dicom-dictionary-std",
  "dicom-object",
  "miniz_oxide 0.8.9",
- "pdp-core",
+ "rds-pct-core",
  "serde",
  "toml 0.9.12+spec-1.1.0",
 ]
@@ -2874,6 +2847,33 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
+]
+
+[[package]]
+name = "rds-pct-core"
+version = "0.7.0"
+dependencies = [
+ "chrono",
+ "dicom-core",
+ "dicom-dictionary-std",
+ "dicom-object",
+ "miniz_oxide 0.8.9",
+ "serde",
+ "toml 0.9.12+spec-1.1.0",
+ "uuid",
+]
+
+[[package]]
+name = "rds-pct-gui"
+version = "0.7.0"
+dependencies = [
+ "eframe",
+ "rds-pct-core",
+ "rfd",
+ "serde",
+ "toml 0.9.12+spec-1.1.0",
+ "wgpu",
+ "winresource",
 ]
 
 [[package]]

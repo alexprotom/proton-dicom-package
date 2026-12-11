@@ -84,7 +84,7 @@ jobs:
           sudo install -d -m 700 -o "$uid" "/run/user/$uid"
           echo "XDG_RUNTIME_DIR=/run/user/$uid" >> "$GITHUB_ENV"
           sudo snap install --dangerous "$SNAP_FILE"
-          snap connections proton-dicom-package
+          snap connections rust-dicom-station-pct-package
 
       # Every app answers --version inside the confinement.
       - name: The tools start
@@ -93,8 +93,8 @@ jobs:
           set -euo pipefail
           apps=$(awk '/^apps:/{a=1;next} a && /^  [a-z0-9-]+:[[:space:]]*$/{gsub(/[ :]/,"");print}' snap/snapcraft.yaml)
           for app in $apps; do
-            echo "== proton-dicom-package.$app"
-            "/snap/bin/proton-dicom-package.$app" --version
+            echo "== rust-dicom-station-pct-package.$app"
+            "/snap/bin/rust-dicom-station-pct-package.$app" --version
           done
 
       # A real conversion, in the home folder the `home` interface grants.
@@ -102,7 +102,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          work="$HOME/pdp-snap-test"
+          work="$HOME/rds-pct-snap-test"
           mkdir -p "$work"
           {
             echo '************************************************'
@@ -113,7 +113,7 @@ jobs:
             echo '************************************************'
           } > "$work/RG_Output_0.txt"
           cd "$work"
-          /snap/bin/proton-dicom-package.prad-rti-gen RG_Output_0.txt -o dicom
+          /snap/bin/rust-dicom-station-pct-package.prad-rti-gen RG_Output_0.txt -o dicom
           magic=$(dd if=dicom/RG_Output_0.dcm bs=1 skip=128 count=4 2>/dev/null)
           if [ "$magic" != "DICM" ]; then
             echo "::error::dicom/RG_Output_0.dcm is not a DICOM file"

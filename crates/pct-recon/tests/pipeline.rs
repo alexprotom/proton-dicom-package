@@ -68,10 +68,10 @@ fn run(dir: &Path, extra: &[&str]) -> String {
 
 /// A series as a volume `[x][y][z]` of RSP, and its first file.
 /// The HU-to-RSP curve of the compiled-in configuration.
-fn default_curve() -> pdp_core::ctimage::HuCurve {
-    let table = pdp_core::config::parse_markdown(include_str!("../pct-recon.md")).unwrap();
+fn default_curve() -> rds_pct_core::ctimage::HuCurve {
+    let table = rds_pct_core::config::parse_markdown(include_str!("../pct-recon.md")).unwrap();
     let points: Vec<[f64; 2]> = table["volume"]["hu_to_rsp"].clone().try_into().unwrap();
-    pdp_core::ctimage::HuCurve::new(&points).unwrap()
+    rds_pct_core::ctimage::HuCurve::new(&points).unwrap()
 }
 
 fn volume(folder: &Path) -> (Vec<f64>, dicom_object::DefaultDicomObject) {
@@ -330,7 +330,7 @@ fn init_config_writes_the_template() {
 /// The RSP of every iteration in RSP_macro.root - what the original
 /// macros made of the phantom (see run_macros.C) - as volumes `[x][y][z]`.
 fn macro_volumes() -> Vec<Vec<f64>> {
-    use pdp_core::rootfile::{Column, RootFile};
+    use rds_pct_core::rootfile::{Column, RootFile};
     let path = data("RSP_macro.root");
     let mut file = RootFile::open(&path).unwrap();
     let tree = file.tree("ntuple").unwrap();

@@ -122,7 +122,7 @@ impl<'a> Cpu<'a> {
     ) -> Vec<T> {
         let n = part.len();
         let parts =
-            pdp_core::parallel::run(n.div_ceil(JOB), self.threads, Vec::new, |points, job| {
+            rds_pct_core::parallel::run(n.div_ceil(JOB), self.threads, Vec::new, |points, job| {
                 let range = part.start + job * JOB..part.start + ((job + 1) * JOB).min(n);
                 Ok::<_, std::convert::Infallible>(
                     range.map(|k| work(k, points)).collect::<Vec<T>>(),

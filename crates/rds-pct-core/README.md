@@ -1,7 +1,8 @@
-# pdp-core
+# rds-pct-core
 
-What the tools of the Proton DICOM Package share. A library, not a tool: it
-builds no executable, so neither the Windows installer nor the snap lists it.
+What the tools of Rust DICOM Station: pCT package share. A library, not a
+tool: it builds no executable, so neither the Windows installer nor the
+snap lists it.
 
 | module | |
 |---|---|

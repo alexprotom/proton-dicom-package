@@ -40,7 +40,7 @@ prad-rti-gen --init-config                    # write a commented prad-rti-gen.t
   of Reference UID. The radiographs of a run are one series with
   consecutive Instance Numbers; every volume is a series of its own.
 * The exit status is 0 when every file was converted, 1 otherwise.
-* In the snap the command is `proton-dicom-package.prad-rti-gen`
+* In the snap the command is `rust-dicom-station-pct-package.prad-rti-gen`
   ([snap.md](snap.md)).
 
 ## Radiographs

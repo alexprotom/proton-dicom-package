@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Proton DICOM Package
+Name=Rust DICOM Station: pCT package
 Comment=Set up and run the proton radiography and proton CT tools
-Exec=pdp-gui
+Exec=rds-pct-gui
 Icon=${SNAP}/meta/gui/icon.png
 Terminal=false
 Categories=Science;MedicalSoftware;

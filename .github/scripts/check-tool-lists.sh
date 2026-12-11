@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Every crate under crates/ that builds a tool must also be in the snap:
 # in the part's rust-path and as an app. (The Windows installer needs no
-# list - pdp-pack finds the tools by itself.)
+# list - rds-pct-pack finds the tools by itself.)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 status=0

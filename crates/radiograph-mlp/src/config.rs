@@ -1,14 +1,14 @@
 //! Configuration file: Markdown with the values in tables
-//! (`pdp_core::config::parse_markdown`), or TOML. The Markdown template
+//! (`rds_pct_core::config::parse_markdown`), or TOML. The Markdown template
 //! `radiograph-mlp.md` is compiled in and serves as the built-in defaults; a
 //! user file only needs to contain the keys it wants to change.
 
-use pdp_core::config::{Format, finite};
-pub use pdp_core::config::{PatientCfg, RtGeometryCfg, StudyCfg, Unit};
+use rds_pct_core::config::{Format, finite};
+pub use rds_pct_core::config::{PatientCfg, RtGeometryCfg, StudyCfg, Unit};
 // The sections radiograph-mlp reads a scan with, shared with pct-recon.
-pub use pdp_core::cuts::CutsCfg;
-use pdp_core::physics;
-pub use pdp_core::tracker::{BeamCfg, InputCfg, TrackerCfg, geometry_markdown};
+pub use rds_pct_core::cuts::CutsCfg;
+use rds_pct_core::physics;
+pub use rds_pct_core::tracker::{BeamCfg, InputCfg, TrackerCfg, geometry_markdown};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -99,8 +99,8 @@ impl ProjectionsCfg {
     }
 
     /// The turn of the object the projections are cut out of.
-    fn turn(&self) -> pdp_core::tracker::Turn {
-        pdp_core::tracker::Turn {
+    fn turn(&self) -> rds_pct_core::tracker::Turn {
+        rds_pct_core::tracker::Turn {
             step_deg: self.step_deg,
             deg_per_time: self.deg_per_time,
             start_deg: self.start_deg,
@@ -164,18 +164,18 @@ pub struct PngCfg {
 impl Config {
     /// Built-in defaults.
     pub fn default_config() -> Config {
-        pdp_core::config::built_in(DEFAULT_CONFIG, Format::Markdown)
+        rds_pct_core::config::built_in(DEFAULT_CONFIG, Format::Markdown)
     }
 
     /// Load a config file and overlay it on the built-in defaults. The
     /// command line may still change it: [`Config::validate`] comes after.
     pub fn load(path: &Path) -> Result<Config, String> {
-        pdp_core::config::load(DEFAULT_CONFIG, Format::Markdown, path)
+        rds_pct_core::config::load(DEFAULT_CONFIG, Format::Markdown, path)
     }
 
     /// Find the config file to use when none is given on the command line.
     pub fn locate() -> Option<PathBuf> {
-        pdp_core::config::locate(&CONFIG_LOCATIONS)
+        rds_pct_core::config::locate(&CONFIG_LOCATIONS)
     }
 
     /// Apply `tracker.geometry_file`, which is relative to `base`, the
@@ -258,7 +258,7 @@ impl Config {
         }
 
         let im = &self.image;
-        pdp_core::rtimage::validate(
+        rds_pct_core::rtimage::validate(
             im.rescale_slope,
             &im.rt_image_position_mm,
             &im.window,
@@ -307,13 +307,13 @@ impl Config {
     /// What the path calculation needs of the configuration.
     pub fn setup(&self) -> physics::Setup {
         let r = &self.reconstruction;
-        pdp_core::tracker::setup(&self.tracker, &self.beam, r.plane_cm, r.object_centre_cm)
+        rds_pct_core::tracker::setup(&self.tracker, &self.beam, r.plane_cm, r.object_centre_cm)
     }
 
     /// The cells of the cuts: as many whole cells as fit into the image.
-    pub fn cut_grid(&self) -> pdp_core::cuts::CutGrid {
+    pub fn cut_grid(&self) -> rds_pct_core::cuts::CutGrid {
         let (nx, ny) = self.cut_cells();
-        pdp_core::cuts::CutGrid::new(nx, ny, self.cuts.cell_size_cm)
+        rds_pct_core::cuts::CutGrid::new(nx, ny, self.cuts.cell_size_cm)
     }
 }
 

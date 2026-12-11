@@ -1,6 +1,7 @@
-# Windows installer for the Proton DICOM Package command-line tools - a port
-# of the Rust DICOM Station installer (same wizard, same update and winget
-# machinery), trimmed to what a set of console tools needs.
+# Windows installer for Rust DICOM Station: pCT package, the command-line
+# tools and their window - a port of the Rust DICOM Station installer (same
+# wizard, same update and winget machinery), trimmed to what a set of
+# console tools needs.
 #
 # This crate is its own workspace root (the empty `[workspace]` table below).
 # That keeps it out of the tools' build graph: `cargo build --release` in the
@@ -9,25 +10,25 @@
 #
 #   cargo build --release                  # 1. the tools, from the repository root
 #   cd installer
-#   cargo build --release                  # 2. pdp-setup.exe + pdp-pack.exe
-#   cargo run --release --bin pdp-pack     # 3. dist/proton-dicom-package-setup.exe
+#   cargo build --release                  # 2. rds-pct-setup.exe + rds-pct-pack.exe
+#   cargo run --release --bin rds-pct-pack     # 3. dist/rust-dicom-station-pct-package-setup.exe
 
 [package]
-name = "pdp-setup"
+name = "rds-pct-setup"
 version = "0.1.0"
 edition = "2021"
-description = "Windows installer for the Proton DICOM Package command-line tools"
+description = "Windows installer for Rust DICOM Station: pCT package, the command-line tools and their window"
 license = "MIT"
 publish = false
 
 [workspace]
 
 [[bin]]
-name = "pdp-setup"
+name = "rds-pct-setup"
 path = "src/main.rs"
 
 [[bin]]
-name = "pdp-pack"
+name = "rds-pct-pack"
 path = "src/bin/pack.rs"
 
 [dependencies]

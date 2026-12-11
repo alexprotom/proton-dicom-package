@@ -3,8 +3,8 @@
 //! `nBlocks`), and their DICOM CT series, each in a folder of its own.
 
 use crate::config::{Algorithm, Config};
-use pdp_core::ctimage::{self, Volume};
-use pdp_core::dicom::{Identity, Product, SeriesContext, ds};
+use rds_pct_core::ctimage::{self, Volume};
+use rds_pct_core::dicom::{Identity, Product, SeriesContext, ds};
 use std::path::{Path, PathBuf};
 
 /// Most bytes the sums of the volumes may take.

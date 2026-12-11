@@ -1,7 +1,7 @@
 //! The tools the window runs: what each one reads, its configuration
 //! template, and the command-line options that are not configuration keys.
 
-use pdp_core::config::Format;
+use rds_pct_core::config::Format;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -288,7 +288,7 @@ mod tests {
         for (section, key, words) in CHOICES {
             let mut found = false;
             for t in &TOOLS {
-                let table = pdp_core::config::parse(t.template, t.format).unwrap();
+                let table = rds_pct_core::config::parse(t.template, t.format).unwrap();
                 let value = table
                     .get(*section)
                     .and_then(|s| s.get(*key))

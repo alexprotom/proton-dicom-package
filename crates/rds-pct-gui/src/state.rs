@@ -4,13 +4,13 @@
 //!   in the tool's own format. It is also the configuration file a run
 //!   gives the tool (`--config`), so the settings of the last run are
 //!   always there to look at.
-//! * `pdp-gui.toml` - the inputs, output folder and options of each tab,
+//! * `rds-pct-gui.toml` - the inputs, output folder and options of each tab,
 //!   the tab on screen, the appearance.
 //!
-//! The folder: `%LOCALAPPDATA%\ProtonDicomPackage` (not the installation
+//! The folder: `%LOCALAPPDATA%\RDS.pCT-package` (not the installation
 //! folder, `%LOCALAPPDATA%\Programs\…`, which an update replaces),
-//! `~/.config/proton-dicom-package` (`$XDG_CONFIG_HOME`; in the snap the
-//! snap's own), `~/Library/Application Support/ProtonDicomPackage`.
+//! `~/.config/rust-dicom-station-pct-package` (`$XDG_CONFIG_HOME`; in the
+//! snap the snap's own), `~/Library/Application Support/RDS.pCT-package`.
 
 use crate::tools::Files;
 use std::collections::BTreeMap;
@@ -20,25 +20,25 @@ pub fn dir() -> PathBuf {
     let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
     #[cfg(windows)]
     if let Some(d) = var("LOCALAPPDATA") {
-        return PathBuf::from(d).join("ProtonDicomPackage");
+        return PathBuf::from(d).join("RDS.pCT-package");
     }
     #[cfg(target_os = "macos")]
     if let Some(h) = var("HOME") {
-        return PathBuf::from(h).join("Library/Application Support/ProtonDicomPackage");
+        return PathBuf::from(h).join("Library/Application Support/RDS.pCT-package");
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         if let Some(d) = var("XDG_CONFIG_HOME") {
-            return PathBuf::from(d).join("proton-dicom-package");
+            return PathBuf::from(d).join("rust-dicom-station-pct-package");
         }
         if let Some(h) = var("HOME") {
-            return PathBuf::from(h).join(".config/proton-dicom-package");
+            return PathBuf::from(h).join(".config/rust-dicom-station-pct-package");
         }
     }
-    std::env::temp_dir().join("proton-dicom-package")
+    std::env::temp_dir().join("rust-dicom-station-pct-package")
 }
 
-const SESSION_FILE: &str = "pdp-gui.toml";
+const SESSION_FILE: &str = "rds-pct-gui.toml";
 
 #[derive(Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn a_session_is_saved_and_read_back() {
-        let dir = std::env::temp_dir().join(format!("pdp-gui-session-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rds-pct-gui-session-{}", std::process::id()));
         let mut s = Session {
             tab: "pct-recon".into(),
             theme: "light".into(),
@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn no_session_file_is_a_fresh_start_and_a_broken_one_is_said() {
-        let dir = std::env::temp_dir().join(format!("pdp-gui-broken-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rds-pct-gui-broken-{}", std::process::id()));
         assert_eq!(Session::load(&dir), (Session::default(), None));
         write(&dir.join(SESSION_FILE), "tab = [").unwrap();
         let (s, note) = Session::load(&dir);

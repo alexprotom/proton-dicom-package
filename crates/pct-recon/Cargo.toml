@@ -12,7 +12,7 @@ repository.workspace = true
 [dependencies]
 bytemuck.workspace = true
 clap.workspace = true
-pdp-core.workspace = true
+rds-pct-core.workspace = true
 pollster.workspace = true
 serde.workspace = true
 # The values of a configuration file, before they are checked.

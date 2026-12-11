@@ -77,7 +77,7 @@ radiograph-mlp --convert-geometry Geometry.txt    # the macros' Geometry.txt -> 
   fit the file. Of projections, the empty angles are left out and named in
   the report; only when all are empty does the file fail.
 * The exit status is 0 when every input was written, 1 otherwise.
-* In the snap the command is `proton-dicom-package.radiograph-mlp`
+* In the snap the command is `rust-dicom-station-pct-package.radiograph-mlp`
   ([snap.md](snap.md)).
 
 ## Input

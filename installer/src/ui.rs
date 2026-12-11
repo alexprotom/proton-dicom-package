@@ -160,7 +160,7 @@ pub fn run_install(
         app.check_online();
     }
     let exit = app.exit.clone();
-    launch(app, &format!("{APP_NAME}: Setup"))?;
+    launch(app, &format!("{APP_NAME} setup"))?;
     let code = *exit.lock().unwrap();
     Ok(code)
 }
@@ -179,7 +179,7 @@ pub fn run_update() -> Result<u8> {
     *app.exit.lock().unwrap() = EXIT_OK;
     app.check_online();
     let exit = app.exit.clone();
-    launch(app, &format!("{APP_NAME}: Update"))?;
+    launch(app, &format!("{APP_NAME} update"))?;
     let code = *exit.lock().unwrap();
     Ok(code)
 }
@@ -201,7 +201,7 @@ pub fn run_uninstall(target: Target) -> Result<()> {
         None,
         0,
     );
-    launch(app, &format!("{APP_NAME}: Uninstall"))
+    launch(app, &format!("Uninstall {APP_NAME}"))
 }
 
 /// Open the wizard window.
@@ -216,8 +216,10 @@ pub fn run_uninstall(target: Target) -> Result<()> {
 fn launch(app: SetupApp, title: &str) -> Result<()> {
     // The same picture as the setup executable's icon resource (build.rs).
     let icon = Arc::new(
-        eframe::icon_data::from_png_bytes(include_bytes!("../../assets/proton-dicom-package.png"))
-            .unwrap_or_default(),
+        eframe::icon_data::from_png_bytes(include_bytes!(
+            "../../assets/rust-dicom-station-pct-package.png"
+        ))
+        .unwrap_or_default(),
     );
     // `run_native` consumes the app, so it waits here and the creation
     // closure takes it out. An attempt that dies before creating anything
@@ -474,7 +476,7 @@ impl SetupApp {
         matches!(self.job, Job::Install { .. })
     }
 
-    /// Open the Proton DICOM prompt from the installed folder.
+    /// Open the pCT package prompt from the installed folder.
     fn open_prompt(&self) {
         let _ = crate::win::shell_execute(
             &cmd_exe(),
@@ -580,8 +582,9 @@ impl SetupApp {
                 None => {
                     ui.label(
                         "This installs the command-line tools and a window that runs them, \
-                         puts the tools on PATH, adds the window and a Proton DICOM prompt \
-                         to the Start menu and the prompt to the context menu of folders.",
+                         puts the tools on PATH, adds the window to the Start menu and the \
+                         desktop, a pCT package prompt to the Start menu and the prompt to \
+                         the context menu of folders.",
                     );
                 }
                 Some(prev) => {
@@ -887,7 +890,9 @@ impl SetupApp {
                         .set_title("Choose the installation folder")
                         .pick_folder()
                     {
-                        self.opts.set_dir(d.join(APP_NAME));
+                        // The name without its colon, which no folder
+                        // name may have.
+                        self.opts.set_dir(d.join(PLAIN_NAME));
                         self.dir_text = self.opts.dir.to_string_lossy().to_string();
                     }
                 }
@@ -910,15 +915,16 @@ impl SetupApp {
             );
             ui.checkbox(
                 &mut self.opts.start_menu_shortcut,
-                "Start menu: the window, the Proton DICOM prompt and Update",
+                "Start menu: the window, the pCT package prompt and Update",
             );
+            ui.checkbox(&mut self.opts.desktop_shortcut, "Desktop: the window");
             ui.checkbox(
-                &mut self.opts.desktop_shortcut,
-                "Desktop shortcuts to the window and the Proton DICOM prompt",
+                &mut self.opts.desktop_prompt,
+                "Desktop: the pCT package prompt",
             );
             ui.checkbox(
                 &mut self.opts.folder_menu,
-                "Add \"Open Proton DICOM prompt here\" to folders",
+                "Add \"Open pCT package prompt here\" to folders",
             )
             .on_hover_text(
                 "Right-click a folder of radiographs or CT data to open a command prompt \
@@ -1022,7 +1028,7 @@ impl SetupApp {
             if installed && self.error.is_none() {
                 ui.checkbox(
                     &mut self.opts.launch_after,
-                    "Open the Proton DICOM prompt now",
+                    "Open the pCT package prompt now",
                 );
             }
             if ui.button("Close").clicked() {

@@ -1,13 +1,13 @@
 //! The CT series of a volume read from a ROOT file: prad-rti-gen's
 //! configuration and description of where the volume came from, written by
-//! the shared CT writer (`pdp_core::ctimage`).
+//! the shared CT writer (`rds_pct_core::ctimage`).
 
 use crate::PRODUCT;
 use crate::config::Config;
 use crate::volume::Volume;
-use pdp_core::ctimage::{self, Slices};
-pub use pdp_core::ctimage::{Summary, existing_slices};
-use pdp_core::dicom::{Identity, SeriesContext, ds};
+use rds_pct_core::ctimage::{self, Slices};
+pub use rds_pct_core::ctimage::{Summary, existing_slices};
+use rds_pct_core::dicom::{Identity, SeriesContext, ds};
 use std::path::Path;
 
 /// Write the volume `vol` of the ROOT file `source`, cut into `slices`, as

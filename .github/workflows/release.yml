@@ -86,7 +86,7 @@ jobs:
   # ==========================================================================
   # The tools and the installer are separate Cargo workspaces with separate
   # target directories, so they are built side by side and handed to a third
-  # job that packs them; `pdp-pack` takes the paths, so it does not care
+  # job that packs them; `rds-pct-pack` takes the paths, so it does not care
   # where they came from.
   windows-tools:
     name: Windows tools
@@ -136,7 +136,7 @@ jobs:
         with:
           workspaces: installer
 
-      # Build pdp-setup.exe and pdp-pack.exe.
+      # Build rds-pct-setup.exe and rds-pct-pack.exe.
       - name: Build installer
         run: cargo build --release
 
@@ -145,8 +145,8 @@ jobs:
         with:
           name: windows-setup-exe
           path: |
-            installer/target/release/pdp-setup.exe
-            installer/target/release/pdp-pack.exe
+            installer/target/release/rds-pct-setup.exe
+            installer/target/release/rds-pct-pack.exe
           if-no-files-found: error
           retention-days: 1
 
@@ -171,8 +171,8 @@ jobs:
           name: windows-setup-exe
           path: built/setup
 
-      # pdp-pack combines pdp-setup.exe with the tools and the docs. It needs
-      # no toolchain: it is one of the executables just downloaded. It finds
+      # rds-pct-pack combines rds-pct-setup.exe with the tools and the docs.
+      # It needs no toolchain: it is one of the executables just downloaded. It finds
       # the tools from crates/ in the checkout and takes them from
       # built/tools.
       #
@@ -184,12 +184,12 @@ jobs:
       - name: Package Windows installer
         shell: pwsh
         run: |
-          $out = "proton-dicom-package-${{ needs.version.outputs.version }}-windows-x86_64.exe"
+          $out = "rust-dicom-station-pct-package-${{ needs.version.outputs.version }}-windows-x86_64.exe"
 
-          & built/setup/pdp-pack.exe `
+          & built/setup/rds-pct-pack.exe `
             --repo . `
             --bin-dir built/tools `
-            --setup built/setup/pdp-setup.exe `
+            --setup built/setup/rds-pct-setup.exe `
             --out $out `
             --winget winget-manifests `
             --release-date (Get-Date -AsUTC -Format yyyy-MM-dd)
@@ -205,13 +205,13 @@ jobs:
       # used for a conversion, and uninstalled again.
       - name: Install, use and uninstall
         shell: pwsh
-        run: ./.github/scripts/smoke-test-installer.ps1 -Installer "proton-dicom-package-${{ needs.version.outputs.version }}-windows-x86_64.exe"
+        run: ./.github/scripts/smoke-test-installer.ps1 -Installer "rust-dicom-station-pct-package-${{ needs.version.outputs.version }}-windows-x86_64.exe"
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
           name: windows-release
-          path: proton-dicom-package-${{ needs.version.outputs.version }}-windows-x86_64.exe
+          path: rust-dicom-station-pct-package-${{ needs.version.outputs.version }}-windows-x86_64.exe
           if-no-files-found: error
 
       - name: Upload winget manifests
@@ -239,7 +239,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      # pdp-gui's window needs the X11, Wayland and xkbcommon headers.
+      # rds-pct-gui's window needs the X11, Wayland and xkbcommon headers.
       - name: Install Linux GUI build dependencies
         run: |
           sudo apt-get update
@@ -257,7 +257,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          name="proton-dicom-package-${{ needs.version.outputs.version }}-linux-x86_64"
+          name="rust-dicom-station-pct-package-${{ needs.version.outputs.version }}-linux-x86_64"
           mkdir -p "$name/bin"
           # Every executable cargo put at the top of target/release.
           find target/release -maxdepth 1 -type f -executable -exec cp {} "$name/bin/" \;
@@ -272,7 +272,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: linux-release
-          path: proton-dicom-package-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz
+          path: rust-dicom-station-pct-package-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz
           if-no-files-found: error
 
   # ==========================================================================
@@ -332,7 +332,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          (cd winget-manifests && zip -q "../release/proton-dicom-package-${{ needs.version.outputs.version }}-winget-manifests.zip" ./*.yaml)
+          (cd winget-manifests && zip -q "../release/rust-dicom-station-pct-package-${{ needs.version.outputs.version }}-winget-manifests.zip" ./*.yaml)
 
       - name: List release files
         shell: bash
@@ -347,8 +347,8 @@ jobs:
           set -euo pipefail
 
           sha256sum \
-            proton-dicom-package-*.exe \
-            proton-dicom-package-*.tar.gz \
+            rust-dicom-station-pct-package-*.exe \
+            rust-dicom-station-pct-package-*.tar.gz \
             > SHA256SUMS
 
           cat SHA256SUMS
@@ -365,7 +365,7 @@ jobs:
             release/* \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
-            --title "Proton DICOM Package ${{ needs.version.outputs.version }}" \
+            --title "Rust DICOM Station: pCT package ${{ needs.version.outputs.version }}" \
             --generate-notes
 
   # ==========================================================================
@@ -403,7 +403,7 @@ jobs:
         if: env.WINGET_TOKEN != ''
         uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
         with:
-          identifier: PDP.ProtonDICOMPackage
+          identifier: RDS.pCT-package
           version: ${{ needs.version.outputs.version }}
           release-tag: ${{ needs.version.outputs.tag }}
           installers-regex: '-windows-x86_64\.exe$'
